@@ -135,12 +135,32 @@ impl Monitor {
         self.prev.clear();
     }
 }
+// 系统符号随菜单的深浅色和选中状态自动调整。
+fn symbol(name: &str) -> Obj {
+    let nil: Obj = std::ptr::null_mut();
+    unsafe {
+        msg_send![class!(NSImage),imageWithSystemSymbolName:&*NSString::from_str(name), accessibilityDescription:nil]
+    }
+}
 fn row(menu: Obj, target: &Handler, title: &str, tag: isize) -> Obj {
     unsafe {
         let item: Obj = msg_send![menu,addItemWithTitle:&*NSString::from_str(title), action:sel!(choose:), keyEquivalent:&*NSString::from_str("")];
         let _: () = msg_send![item,setTarget:target];
         let _: () = msg_send![item,setTag:tag];
         let _: () = msg_send![item,setEnabled:Bool::new(tag!=0)];
+        let icon = match tag {
+            1 => "network",
+            2 => "square.stack.3d.up",
+            3 if title.starts_with("utun") => "lock.shield",
+            3 => "cable.connector",
+            4 => "arrow.left.arrow.right",
+            5 => "arrow.counterclockwise",
+            6 => "speedometer",
+            7 => "gearshape",
+            8 => "power",
+            _ => return item,
+        };
+        let _: () = msg_send![item,setImage:symbol(icon)];
         item
     }
 }
@@ -173,8 +193,12 @@ define_class!(
  let sub:Retained<AnyObject>=msg_send![class!(NSMenu),new];
  let _:()=msg_send![root,setSubmenu:&*sub];
  let p=Retained::as_ptr(&sub) as Obj;
- row(p,self,"自动汇总 (en*)",2);
- for name in s.prev.keys(){row(p,self,name,3);}
+ let auto=row(p,self,"自动汇总 (en*)",2);
+ if s.selected.is_empty(){let _:()=msg_send![auto,setState:1isize];}
+ for name in s.prev.keys(){
+ let entry=row(p,self,name,3);
+ if name==&s.selected{let _:()=msg_send![entry,setState:1isize];}
+ }
  add(if s.bits{"切换到字节/秒"}else{"切换到 Mbps"},4);
  add("清零统计",5);
  line(menu);
@@ -233,6 +257,9 @@ fn main() {
             STATE.with_borrow(|s| assert!(s.history.len() >= 3));
             let count: isize = msg_send![&*menu, numberOfItems];
             assert!(count >= 10);
+            let quit: Obj = msg_send![&*menu,itemAtIndex:count-1];
+            let image: Obj = msg_send![quit, image];
+            assert!(!image.is_null());
             println!("菜单和定时采样正常");
             return;
         }

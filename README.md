@@ -1,3 +1,5 @@
+![流速图标](assets/preview.png)
+
 # 流速 · netfluss-rs
 
 使用 Rust 与 AppKit 实现的 macOS 菜单栏网络监控工具，独立于 NetFluss。
@@ -28,3 +30,14 @@ open dist/流速.app
 ## v0.1.0
 
 首版提供网卡级监控。暂未实现按应用统计、跨会话历史、Wi-Fi 切换、VPN、DNS 配置和路由器管理。
+
+## v0.1.1
+
+新增双色箭头应用图标、原生菜单符号和网卡选中标记。应用仍由 Rust 实现，Swift 脚本仅用于重新生成图标。
+
+```sh
+mkdir -p target/Flow.iconset
+swift assets/Icon.swift
+iconutil -c icns target/Flow.iconset -o assets/Flow.icns
+cp target/Flow.iconset/icon_128x128.png assets/preview.png
+```
