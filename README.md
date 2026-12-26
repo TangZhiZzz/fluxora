@@ -75,3 +75,18 @@ swift assets/Icon.swift
 iconutil -c icns target/Flow.iconset -o assets/Flow.icns
 cp target/Flow.iconset/icon_128x128.png assets/preview.png
 ```
+
+## GitHub Actions 发布
+
+[发布流速](.github/workflows/release.yml) 在推送正式版本标签时运行。普通 main 提交不会创建 Release。每次发布前先核对 Cargo.toml、Cargo.lock、build.sh 和 src/settings.h 的版本，递增 CFBundleVersion，执行本机界面测试，再将通过验证的提交推送至 main。
+
+例如，发布下一个版本时，在对应提交上执行以下命令。
+
+```sh
+git tag -a v1.1.2 -m '流速 1.1.2'
+git push origin v1.1.2
+```
+
+若标签早于工作流创建，或需要重试尚未发布的已有标签，在 [Actions](https://github.com/TangZhiZzz/netfluss-rs/actions/workflows/release.yml) 选择 Run workflow，使用 main 并输入标签。也可以执行 `gh workflow run release.yml --ref main -f tag=v1.1.1`。已发布的版本不自动覆盖。
+
+构建任务在 macOS 上检查格式、单元测试、Clippy、版本、安装位置与应用临时签名。独立发布任务使用 GitHub 自动提供的 GITHUB_TOKEN，在核对标签提交和 SHA-256 后发布 PKG、ZIP 与 SHA256SUMS.txt。下载两个包及校验文件后，在同一目录运行 `shasum -a 256 -c SHA256SUMS.txt`。工作流不包含 Apple 开发者签名或公证，图形桌面与登录项仍需本机验证。

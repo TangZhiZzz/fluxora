@@ -1,0 +1,100 @@
+name: 发布流速
+run-name: 发布 ${{ inputs.tag || github.ref_name }}
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的正式版本标签，例如 v1.1.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
+    steps:
+      - name: 校验标签格式
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 校验提交和版本
+        id: validate
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(uname -m)" = arm64
+          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[0].version')
+          test "v$version" = "$TAG"
+          grep -Fq "#define FLOW_VERSION \"$version\"" src/settings.h
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: 检查和测试
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked -- -D warnings
+      - name: 生成安装包、应用压缩包和校验文件
+        run: |
+          ./package.sh
+          base="Flow-${TAG#v}-arm64"
+          test -s "dist/$base.pkg"
+          pkgutil --expand-full "dist/$base.pkg" "$RUNNER_TEMP/expanded"
+          app="$RUNNER_TEMP/expanded/Flow.pkg/Payload/流速.app"
+          test "v$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$TAG"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "dist/$base.zip"
+          cd dist
+          shasum -a 256 "$base.pkg" "$base.zip" > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flow-macos
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*.pkg
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: flow-macos
+      - name: 校验并发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$EXPECTED_SHA"
+          sha256sum --check SHA256SUMS.txt
+          base="Flow-${TAG#v}-arm64"
+          gh release create "$TAG" --verify-tag --title "流速 $TAG" \
+            --generate-notes \
+            --notes '适用于 Apple Silicon，macOS 13 及以上。退出旧版后选择 PKG 安装，或解压 ZIP 并将流速拖入应用程序。两者任选其一。安装包未经 Developer ID 签名和 Apple 公证，系统可能阻止打开。SHA256SUMS.txt 可用于校验下载文件。' \
+            "$base.pkg" "$base.zip" SHA256SUMS.txt
