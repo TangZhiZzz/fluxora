@@ -6,9 +6,9 @@
 
 macOS 菜单栏网络监控工具。Rust 负责网卡采样、按进程统计和菜单逻辑，原生 AppKit 视图使用 Objective-C 编写。
 
-## v1.2.0 品牌更名
+## 数据兼容性
 
-应用名为 Fluxora，中文名为流光。原「流速」用户升级前请退出旧版，避免同时运行两个版本。应用包文件名已变更，若旧版仍在「应用程序」中，可将旧版移至废纸篓。沿用原有的应用标识、安装收据标识和 SQLite 路径，已有历史与偏好继续可用。历史 Release 保留发布时的名称。
+应用标识为 `io.github.tangzhizzz.fluxora`，安装收据标识为 `io.github.tangzhizzz.fluxora.pkg`。从使用不同应用标识的版本升级时，请先备份数据。程序只读取下文列出的数据库路径，不自动导入其他应用的偏好或数据库。
 
 ## 安装
 
@@ -32,7 +32,7 @@ macOS 菜单栏网络监控工具。Rust 负责网卡采样、按进程统计和
 
 ### 本机数据
 
-SQLite 文件位于 `~/Library/Application Support/NetFluss-RS/Flow.sqlite3`。网卡记录汇总当前监测范围，切换网卡后当日数据会继续累加。应用记录按名称汇总，可能包含敏感的应用名。默认保留到手动删除。在数据管理中可暂停保存或清除历史。清零本次统计不影响历史。持续 Ping、主动提醒和自动检查更新默认关闭。
+SQLite 文件位于 `~/Library/Application Support/Fluxora/Fluxora.sqlite3`。网卡记录汇总当前监测范围，切换网卡后当日数据会继续累加。应用记录按名称汇总，可能包含敏感的应用名。默认保留到手动删除。在数据管理中可暂停保存或清除历史。清零本次统计不影响历史。持续 Ping、主动提醒和自动检查更新默认关闭。
 
 ## v0.3.0 应用流量与网络测速
 
@@ -76,10 +76,10 @@ open dist/Fluxora.app
 --probe 采样一秒。--check 需要图形桌面，检查菜单、视图、定时器和采样。Swift 脚本仅用于重新生成图标。
 
 ```sh
-mkdir -p target/Flow.iconset
+mkdir -p target/Fluxora.iconset
 swift assets/Icon.swift
-iconutil -c icns target/Flow.iconset -o assets/Flow.icns
-cp target/Flow.iconset/icon_128x128.png assets/preview.png
+iconutil -c icns target/Fluxora.iconset -o assets/Fluxora.icns
+cp target/Fluxora.iconset/icon_128x128.png assets/preview.png
 ```
 
 ## GitHub Actions 发布

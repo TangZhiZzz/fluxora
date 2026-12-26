@@ -18,11 +18,11 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
     [parent addSubview:field];
     return field;
 }
-@interface FlowPlot : NSView
+@interface FluxoraPlot : NSView
 @property NSArray<NSArray<NSNumber *> *> *points;
 @property NSString *summary, *caption;
 @end
-@implementation FlowPlot
+@implementation FluxoraPlot
 - (void)drawRect:(NSRect)dirty {
     CGFloat w = self.bounds.size.width - 36, h = 84;
     double peak = 1;
@@ -73,19 +73,19 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 }
 @end
 
-@class FlowSpeed;
-@interface FlowUI : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@class FluxoraSpeed;
+@interface FluxoraUI : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 - (void)syncDisplay;
 @property NSWindow *settings, *apps;
-@property FlowPlot *plot;
+@property FluxoraPlot *plot;
 @property NSArray *rows, *rawRows;
 @property NSArray<NSTextField *> *footer;
 @property NSString *lastRows;
-@property FlowSpeed *speed;
+@property FluxoraSpeed *speed;
 @property NSTableView *table;
 @property NSSearchField *search;
 @property NSButton *hide;
-@property FlowPlot *detail;
+@property FluxoraPlot *detail;
 @property NSString *chosen;
 @property NSDictionary *icons;
 @property double bandwidth;
@@ -95,7 +95,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 @property NSArray<NSColorWell *> *wells;
 @property NSArray<NSTextField *> *preview;
 @end
-static FlowUI *ui;
+static FluxoraUI *ui;
 static NSWindow *window(NSString *title, int w, int h) {
     NSWindow *win =
         [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
@@ -112,7 +112,7 @@ static NSWindow *window(NSString *title, int w, int h) {
 #import "tools.h"
 #import "speed.h"
 #import "settings.h"
-@implementation FlowUI
+@implementation FluxoraUI
 - (void)loginState {
     SMAppServiceStatus status = SMAppService.mainAppService.status;
     self.login.state = status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval;
@@ -449,7 +449,7 @@ static void divider(NSView *v, int y) {
     [v addSubview:self.hide];
     button(v, @"历史流量", 465, 594, 115, self, @selector(openHistory:));
     button(v, @"导出 CSV", 582, 594, 121, self, @selector(saveApps:));
-    self.detail = [[FlowPlot alloc] initWithFrame:NSMakeRect(12, 437, 858, 152)];
+    self.detail = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(12, 437, 858, 152)];
     [v addSubview:self.detail];
     NSButton *reset = [NSButton buttonWithTitle:@"按实时总速排序"
                                          target:self
@@ -504,25 +504,14 @@ static void divider(NSView *v, int y) {
 @end
 #import "dashboard.h"
 void setupUI(NSStatusItem *item) {
-    // 调试程序没有应用包标识，首次更名时继承旧调试版的本机偏好。
-    if (!NSBundle.mainBundle.bundleIdentifier &&
-        ![NSProcessInfo.processInfo.arguments containsObject:@"--check"] &&
-        ![prefs() boolForKey:@"fluxoraMigrated"]) {
-        NSDictionary *old = [prefs() persistentDomainForName:@"netfluss-rs"];
-        for (NSString *key in old) {
-            if (![prefs() objectForKey:key])
-                [prefs() setObject:old[key] forKey:key];
-        }
-        [prefs() setBool:YES forKey:@"fluxoraMigrated"];
-    }
     startRecords();
-    ui = [FlowUI new];
-    ui.plot = [[FlowPlot alloc] initWithFrame:NSMakeRect(0, 0, 330, 152)];
+    ui = [FluxoraUI new];
+    ui.plot = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 0, 330, 152)];
     [ui preferences];
     [ui traffic];
-    ui.speed = [FlowSpeed new];
+    ui.speed = [FluxoraSpeed new];
     records = [Records new];
-    tools = [FlowTools new];
+    tools = [FluxoraTools new];
     sidebar = [Sidebar new];
     [sidebar install];
     dashboard = [Dashboard new];
@@ -715,7 +704,7 @@ void checkUI(NSStatusItem *item) {
     [v layoutSubtreeIfNeeded];
     NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
     [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
-    NSString *path = NSProcessInfo.processInfo.environment[@"FLOW_PREVIEW"];
+    NSString *path = NSProcessInfo.processInfo.environment[@"FLUXORA_PREVIEW"];
     if (path) {
         NSImage *preview = [[NSImage alloc] initWithSize:v.bounds.size];
         [preview lockFocus];

@@ -1,7 +1,7 @@
-#ifndef FLOW_VERSION
-#define FLOW_VERSION "1.2.0"
+#ifndef FLUXORA_VERSION
+#define FLUXORA_VERSION "1.2.0"
 #endif
-static NSString *version(void) { return @FLOW_VERSION; }
+static NSString *version(void) { return @FLUXORA_VERSION; }
 static NSArray *fontNames(void) { return @[ @"系统", @"Menlo", @"Helvetica Neue", @"Courier" ]; }
 static NSFont *rateFont(CGFloat size) {
     NSInteger index = [prefs() integerForKey:@"font"];

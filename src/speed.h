@@ -1,8 +1,8 @@
 // 在主线程管理测速生命周期，工具输出只在任务结束时读取。
 // 菜单栏应用没有常规的编辑菜单，地址栏自行响应常用快捷键。
-@interface FlowAddress : NSComboBox
+@interface FluxoraAddress : NSComboBox
 @end
-@implementation FlowAddress
+@implementation FluxoraAddress
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if ((event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagCommand) {
         NSString *action =
@@ -18,11 +18,11 @@
 }
 @end
 
-@interface FlowSpeed : NSObject <NSWindowDelegate>
+@interface FluxoraSpeed : NSObject <NSWindowDelegate>
 @property NSWindow *panel;
 @property NSPopUpButton *mode;
 @property NSTextField *hint, *status, *down, *up;
-@property FlowAddress *address;
+@property FluxoraAddress *address;
 @property NSArray<NSMutableArray<NSString *> *> *history;
 @property NSButton *start;
 @property NSProgressIndicator *progress;
@@ -32,7 +32,7 @@
 @property NSString *node;
 @end
 
-@implementation FlowSpeed
+@implementation FluxoraSpeed
 - (instancetype)init {
     if (!(self = [super init]))
         return nil;
@@ -50,7 +50,7 @@
     [v addSubview:self.mode];
     self.history =
         @[ [NSMutableArray array], [NSMutableArray array], [NSMutableArray array], [NSMutableArray array] ];
-    self.address = [[FlowAddress alloc] initWithFrame:NSMakeRect(24, 259, 462, 28)];
+    self.address = [[FluxoraAddress alloc] initWithFrame:NSMakeRect(24, 259, 462, 28)];
     self.address.lineBreakMode = NSLineBreakByTruncatingMiddle;
     [self.address setAccessibilityLabel:@"测速地址"];
     [v addSubview:self.address];

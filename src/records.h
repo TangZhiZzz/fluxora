@@ -60,7 +60,7 @@ static void startRecords(void) {
     streak = [NSMutableDictionary dictionary];
     lastWarning = [NSMutableDictionary dictionary];
     NSString *folder =
-        [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/NetFluss-RS"];
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Fluxora"];
     if (!checking)
         [NSFileManager.defaultManager createDirectoryAtPath:folder
                                 withIntermediateDirectories:YES
@@ -68,7 +68,7 @@ static void startRecords(void) {
                                                      NSFilePosixPermissions : @0700
                                                  }
                                                       error:nil];
-    dbPath = checking ? @":memory:" : [folder stringByAppendingPathComponent:@"Flow.sqlite3"];
+    dbPath = checking ? @":memory:" : [folder stringByAppendingPathComponent:@"Fluxora.sqlite3"];
     if (sqlite3_open(dbPath.fileSystemRepresentation, &db) != SQLITE_OK) {
         dbError = @"无法打开数据库";
         sqlite3_close(db);
@@ -200,7 +200,7 @@ static void exportRows(NSWindow *window, NSArray *rows) {
 @property NSDatePicker *start, *end;
 @property NSTextField *summary;
 @property NSTableView *table;
-@property FlowPlot *plot;
+@property FluxoraPlot *plot;
 @property NSArray *rows, *headers;
 @end
 static Records *records;
@@ -228,7 +228,7 @@ static Records *records;
     button(v, @"刷新", 617, 502, 70, self, @selector(refresh:));
     button(v, @"导出 CSV", 685, 502, 108, self, @selector(export:));
     self.summary = label(v, NSMakeRect(20, 460, 770, 30), @"", 16);
-    self.plot = [[FlowPlot alloc] initWithFrame:NSMakeRect(0, 302, 806, 152)];
+    self.plot = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 302, 806, 152)];
     [v addSubview:self.plot];
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 18, 774, 276)];
     scroll.hasVerticalScroller = YES;

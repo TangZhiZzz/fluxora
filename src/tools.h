@@ -62,7 +62,7 @@ static double pingTime(NSString *s) {
         loc = [s rangeOfString:@"time<"];
     return loc.location == NSNotFound ? -1 : [[s substringFromIndex:NSMaxRange(loc)] doubleValue];
 }
-@interface FlowTools : NSObject
+@interface FluxoraTools : NSObject
 @property NSWindow *panel;
 @property NSPopUpButton *mode;
 @property NSTextField *host, *stats, *summary, *info;
@@ -73,8 +73,8 @@ static double pingTime(NSString *s) {
 @property NSString *target;
 @property nw_path_monitor_t path;
 @end
-static FlowTools *tools;
-@implementation FlowTools
+static FluxoraTools *tools;
+@implementation FluxoraTools
 - (instancetype)init {
     if (!(self = [super init]))
         return nil;

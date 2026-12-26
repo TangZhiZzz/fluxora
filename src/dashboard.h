@@ -8,7 +8,7 @@
 @property NSArray<NSTextField *> *values;
 @property NSArray<NSTextField *> *names, *rates;
 @property NSArray<NSImageView *> *icons;
-@property FlowPlot *chart;
+@property FluxoraPlot *chart;
 @property NSTextField *state;
 @property BOOL reset;
 @property(copy) NSString *selectedName;
@@ -49,7 +49,7 @@ static BOOL pageVisible(int page) {
     self.values = fields;
     NSView *trend = [self box:v rect:NSMakeRect(24, 258, 834, 206)];
     label(trend, NSMakeRect(18, 163, 400, 23), @"实时流量  ·  最近 60 秒", 15);
-    self.chart = [[FlowPlot alloc] initWithFrame:NSMakeRect(0, 5, 830, 152)];
+    self.chart = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 5, 830, 152)];
     [trend addSubview:self.chart];
     NSView *list = [self box:v rect:NSMakeRect(24, 55, 834, 188)];
     label(list, NSMakeRect(18, 145, 350, 23), @"活跃应用  ·  全系统", 15);

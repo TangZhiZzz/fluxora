@@ -47,7 +47,7 @@ jobs:
           test "$(uname -m)" = arm64
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[0].version')
           test "v$version" = "$TAG"
-          grep -Fq "#define FLOW_VERSION \"$version\"" src/settings.h
+          grep -Fq "#define FLUXORA_VERSION \"$version\"" src/settings.h
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: 检查和测试
         run: |

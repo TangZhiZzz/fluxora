@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
         [tools details:nil];
         [tools.host setStringValue:@"127.0.0.1"];
         [tools execute:nil];
-        FlowSpeed *s = ui.speed;
+        FluxoraSpeed *s = ui.speed;
         [s.mode selectItemAtIndex:3];
         [s updateMode:nil];
         NSString *url = [NSString stringWithUTF8String:argv[1]];

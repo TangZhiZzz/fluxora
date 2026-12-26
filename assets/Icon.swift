@@ -32,6 +32,6 @@ for points in [16,32,128,256,512] {
  arrow(CGColor(red:0.33,green:1,blue:0.88,alpha:1))
  let png = NSBitmapImageRep(cgImage:c.makeImage()!).representation(using:.png,properties:[:])!
  let suffix = scale == 2 ? "@2x" : ""
- try png.write(to:URL(fileURLWithPath:"target/Flow.iconset/icon_\(points)x\(points)\(suffix).png"))
+ try png.write(to:URL(fileURLWithPath:"target/Fluxora.iconset/icon_\(points)x\(points)\(suffix).png"))
  }
 }
