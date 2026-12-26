@@ -19,7 +19,7 @@ use objc2::{
     sel,
 };
 use objc2_foundation::NSString;
-use std::{cell::RefCell, process::Command, time::Instant};
+use std::{cell::RefCell, ffi::CStr, time::Instant};
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSRunLoopCommonModes: *const NSString;
@@ -42,8 +42,17 @@ unsafe extern "C" {
     fn attachPlot(row: Obj);
     fn showPanel(tag: i32);
     fn options() -> i32;
-    fn toggleBits();
-    fn refreshUI(item: Obj, title: &NSString, data: *const f64, count: i32, rows: &NSString);
+    fn consumeClear() -> bool;
+    fn chooseInterface(names: &NSString) -> *const libc::c_char;
+    fn refreshUI(
+        item: Obj,
+        title: &NSString,
+        data: *const f64,
+        count: i32,
+        rows: &NSString,
+        down: u64,
+        up: u64,
+    );
     fn clearSamples();
     fn recordNetwork(d: u64, u: u64);
     fn recordApps(rows: &NSString, seconds: f64);
@@ -58,6 +67,13 @@ fn speed(n: f64, bits: bool) -> String {
 }
 impl Monitor {
     fn tick(&mut self) {
+        if unsafe { consumeClear() } {
+            self.reset();
+            self.apps = apps::Apps::default();
+            unsafe {
+                clearSamples();
+            }
+        }
         let flags = unsafe { options() };
         self.bits = flags & 1 != 0;
         if flags & 2 == 0 {
@@ -68,6 +84,18 @@ impl Monitor {
         }
         let now = Instant::now();
         let title = if let Ok(map) = net::snapshot() {
+            let names = map
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            // 在当前自动释放池内读取 AppKit 返回的 UTF-8 字符串。
+            let selected = unsafe { CStr::from_ptr(chooseInterface(&NSString::from_str(&names))) }
+                .to_string_lossy();
+            if selected != self.selected {
+                self.selected = selected.into_owned();
+                self.reset();
+            }
             let dt = self
                 .last
                 .replace(now)
@@ -104,6 +132,8 @@ impl Monitor {
                 self.history.as_ptr().cast(),
                 self.history.len() as i32,
                 &NSString::from_str(&self.apps.rows),
+                self.total[0],
+                self.total[1],
             );
         }
     }
@@ -128,20 +158,8 @@ fn row(menu: Obj, target: &Handler, title: &str, tag: isize) -> Obj {
         let _: () = msg_send![item,setTag:tag];
         let _: () = msg_send![item,setEnabled:Bool::new(tag!=0)];
         let icon = match tag {
-            1 => "network",
-            2 => "square.stack.3d.up",
-            3 if title.starts_with("utun") => "lock.shield",
-            3 => "cable.connector",
-            4 => "arrow.left.arrow.right",
-            5 => "arrow.counterclockwise",
-            6 => "speedometer",
-            7 => "network",
+            17 => "macwindow",
             9 => "gearshape",
-            10 => "chart.bar",
-            11 => "clock.arrow.circlepath",
-            12 => "waveform.path.ecg",
-            13 => "wrench.and.screwdriver",
-            14 => "list.bullet",
             8 => "power",
             _ => return item,
         };
@@ -170,45 +188,22 @@ define_class!(
  let [d,u]=s.total.map(|x|net::amount(x as f64));
  add(&format!("累计    ↓ {d}      ↑ {u}"),0);
  line(menu);
- let root=add(&format!("监控网卡    {}",if s.selected.is_empty(){"自动汇总"}else{&s.selected}),1);
- let sub:Retained<AnyObject>=msg_send![class!(NSMenu),new];
- let _:()=msg_send![root,setSubmenu:&*sub];
- let p=Retained::as_ptr(&sub) as Obj;
- let auto=row(p,self,"自动汇总 (en*)",2);
- if s.selected.is_empty(){let _:()=msg_send![auto,setState:1isize];}
- for name in s.prev.keys(){
- let entry=row(p,self,name,3);
- if name==&s.selected{let _:()=msg_send![entry,setState:1isize];}
- }
- add(if s.bits{"切换到字节/秒"}else{"切换到 Mbps"},4);
- add("应用流量…",10);
- add("历史流量…",11);
- add("清零本次统计",5);
+ add("打开流速…",17);
+ add("设置…",9);
  line(menu);
- add("网络测速…",6);
- add("测速与断网记录…",14);
- add("网络详情与延迟…",12);
- add("网络工具箱…",13);
- add("打开网络设置…",7);
- line(menu);
- add("流速设置…",9);
  add("退出流速",8);
  });
  }
  #[unsafe(method(choose:))]
  fn choose(&self,item:Obj){
- STATE.with_borrow_mut(|s|unsafe{
+ unsafe{
  let tag:isize=msg_send![item,tag];
  match tag{
- 2|3=>{let title:Retained<NSString>=msg_send![item,title];s.selected=if tag==2{String::new()}else{title.to_string()};s.reset();}
- 4=>{toggleBits();s.bits = !s.bits;},
- 6|9|10|11|12|13|14=>showPanel(tag as i32),
- 5=>{s.reset();s.apps=apps::Apps::default();clearSamples();},
- 7=>{let _=Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Network-Settings.extension").status();}
+ 17|9=>showPanel(tag as i32),
  8=>{let app:Obj=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
  _=>{}
  }
- });
+ }
  }
  }
 );
@@ -247,12 +242,15 @@ fn main() {
                 println!("采样进程数 {}", s.apps.prev_count());
             });
             let count: isize = msg_send![&*menu, numberOfItems];
-            assert!(count >= 10);
+            assert_eq!(count, 7);
             let quit: Obj = msg_send![&*menu,itemAtIndex:count-1];
             let image: Obj = msg_send![quit, image];
             assert!(!image.is_null());
             println!("菜单和定时采样正常");
             return;
+        }
+        if std::env::args().any(|a| a == "--open") {
+            showPanel(17);
         }
         let _: () = msg_send![app, run];
     });

@@ -2,7 +2,7 @@ use std::{env, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=src/views.m");
     println!("cargo:rerun-if-changed=src/speed.h");
-    for file in ["records.h", "tools.h", "settings.h"] {
+    for file in ["records.h", "tools.h", "settings.h", "dashboard.h"] {
         println!("cargo:rerun-if-changed=src/{file}");
     }
     for framework in ["CoreWLAN", "SystemConfiguration", "Network"] {

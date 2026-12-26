@@ -1,5 +1,5 @@
 #ifndef FLOW_VERSION
-#define FLOW_VERSION "1.0.0"
+#define FLOW_VERSION "1.1.0"
 #endif
 static NSString *version(void) { return @FLOW_VERSION; }
 static NSArray *fontNames(void) { return @[ @"系统", @"Menlo", @"Helvetica Neue", @"Courier" ]; }

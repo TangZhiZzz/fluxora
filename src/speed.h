@@ -262,7 +262,7 @@
                                                (unsigned long)self.nodes.count,
                                                [prefs() boolForKey:@"private"]
                                                    ? @"历史记录已暂停。"
-                                                   : @"点击「测速与断网记录」查看成功结果。"];
+                                                   : @"在「历史记录」中选择「测速记录」查看结果。"];
         });
     });
 }

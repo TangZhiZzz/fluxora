@@ -502,6 +502,7 @@ static void divider(NSView *v, int y) {
     return nil;
 }
 @end
+#import "dashboard.h"
 void setupUI(NSStatusItem *item) {
     startRecords();
     ui = [FlowUI new];
@@ -513,6 +514,7 @@ void setupUI(NSStatusItem *item) {
     tools = [FlowTools new];
     sidebar = [Sidebar new];
     [sidebar install];
+    dashboard = [Dashboard new];
     NSWindow *toast =
         [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 388, 64)
                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
@@ -533,32 +535,6 @@ void setupUI(NSStatusItem *item) {
         f.drawsBackground = NO;
     }
 }
-void showPanel(int tag) { showPanelImpl(tag); }
-static void showPanelImpl(int tag) {
-    NSWindow *win = tag == 9 ? ui.settings : tag == 6 ? ui.speed.panel : ui.apps;
-    if (tag == 11 || tag == 14 || tag == 15 || tag == 16) {
-        win = records.panel;
-        [records.kind selectItemAtIndex:tag == 11 ? 0 : tag == 16 ? 1 : tag == 14 ? 2 : 3];
-        [records.range selectItemAtIndex:tag == 14 || tag == 15 ? 5 : 3];
-        [records refresh:nil];
-    }
-    if (tag == 12 || tag == 13) {
-        win = tools.panel;
-        [tools details:nil];
-        if (tag == 13)
-            [win makeFirstResponder:tools.host];
-    }
-    if (tag == 6) {
-        ui.speed.down.textColor = ink(0);
-        ui.speed.up.textColor = ink(1);
-    }
-    if (tag == 9) {
-        [ui loginState];
-        [ui syncDisplay];
-    }
-    [NSApp activateIgnoringOtherApps:YES];
-    [win makeKeyAndOrderFront:nil];
-}
 void clearSamples(void) {
     [series removeAllObjects];
     [streak removeAllObjects];
@@ -567,17 +543,14 @@ void clearSamples(void) {
 }
 void attachPlot(NSMenuItem *row) { row.view = ui.plot; }
 int options(void) { return [prefs() boolForKey:@"bits"] + 2 * [prefs() boolForKey:@"pauseApps"]; }
-void toggleBits(void) {
-    [prefs() setBool:!(options() & 1) forKey:@"bits"];
-    [ui syncDisplay];
-}
-void refreshUI(NSStatusItem *item, NSString *title, const double *data, int count, NSString *rows) {
+void refreshUI(NSStatusItem *item, NSString *title, const double *data, int count, NSString *rows,
+               uint64_t down, uint64_t up) {
     BOOL single = [prefs() boolForKey:@"single"];
     NSArray *parts = [title componentsSeparatedByString:@"\n"];
     static unsigned ticks;
     if (ticks % 5 == 0) {
         [tools probe];
-        if (tools.panel.visible)
+        if (pageVisible(4))
             [tools details:nil];
     }
     if (ticks % 15 == 0) {
@@ -596,9 +569,9 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
                     icons[name] = icon;
         }
         ui.icons = icons;
-        if (ui.apps.visible)
+        if (pageVisible(1))
             [ui sortTraffic];
-        if (records.panel.visible)
+        if (pageVisible(2))
             [records refresh:nil];
     }
     if (!checking && [prefs() boolForKey:@"autoCheck"] && ticks % 300 == 0 &&
@@ -669,10 +642,21 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
     ui.plot.summary = title;
     ui.plot.needsDisplay = YES;
     [ui loadRows:rows];
-    if (ui.apps.visible)
+    [dashboard update:parts down:down up:up];
+    if (pageVisible(1))
         [ui updatePlot];
 }
 void checkUI(NSStatusItem *item) {
+    for (int i = 0; i < 6; i++) {
+        dashboard.tabs.selectedSegment = i;
+        [dashboard select:nil];
+        NSCAssert(dashboard.pages[i].window == dashboard.window && !dashboard.pages[i].hidden,
+                  @"主页面不可见");
+        for (NSView *v in dashboard.pages)
+            NSCAssert(v.hidden == (v != dashboard.pages[i]), @"页面重叠");
+    }
+    dashboard.tabs.selectedSegment = 0;
+    [dashboard select:nil];
     NSString *old = ui.lastRows;
     [ui loadRows:@"合计\t1.9 MB/s\t0\t1.9 MB\t500 KB\t2.4 MB\t1900000\t0\t1900000\t500000\t2400000\nA\t900 "
                  @"KB/s\t0\t900 KB\t500 KB\t1.4 MB\t900000\t0\t900000\t500000\t1400000\nB\t1 MB/s\t0\t1 "

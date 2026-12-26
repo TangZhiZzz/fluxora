@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
         NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:100];
         setupUI(item);
         NSCAssert(checking && db && !dbError, @"数据库初始化失败");
-        NSCAssert(newer(@"v1.1.0") && !newer(@"v0.9.9"), @"更新版本比较异常");
+        NSCAssert(newer(@"v9.0.0") && !newer(@"v0.9.9"), @"更新版本比较异常");
         NSCAssert(validHost(@"localhost") && !validHost(@"-f") && !validHost(@"a b"), @"主机名校验异常");
         NSCAssert(pingTime(@"64 bytes ttl=1 time=2.33 ms") == 2.33, @"延迟解析失败");
         recordNetwork(1000, 2000);
@@ -44,11 +44,27 @@ int main(int argc, char **argv) {
             @"B/s\t1 MB\t0 B\t1 MB\t1000000\t0\t1000000\t0\t1000000";
         recordApps(demo, 1);
         [ui loadRows:demo];
+        tools.summary.stringValue = @"●  网络路径可用";
+        double demoTraffic[120];
+        for (int i = 0; i < 60; i++) {
+            demoTraffic[i * 2] = 1e6 * (1.2 + sin(i * 0.3) + 0.4 * cos(i * 0.7));
+            demoTraffic[i * 2 + 1] = 1e5 * (2 + cos(i * 0.45));
+        }
+        chooseInterface(@"en0\nen1");
+        [dashboard.adapter selectItemAtIndex:1];
+        NSCAssert(!strcmp(chooseInterface(@"en0\nen1"), "en0"), @"网卡切换失败");
+        [dashboard.adapter selectItemAtIndex:0];
+        refreshUI(item, @"↓ 1.9 MB/s\n↑ 210 KB/s", demoTraffic, 60, demo, 183000000, 14000000);
+        snap(dashboard.window, @"dist/overview.png");
+        [dashboard apps:nil];
         ui.chosen = @"示例 B";
         [ui updatePlot];
         ui.search.stringValue = @"示例 B";
         [ui filterApps:nil];
         NSCAssert(ui.rows.count == 1, @"搜索失败");
+        showPanelImpl(17);
+        showPanelImpl(10);
+        NSCAssert(ui.rows.count == 1 && ui.apps == records.panel && ui.apps == ui.settings, @"页面状态异常");
         ui.search.stringValue = @"";
         [ui filterApps:nil];
         snap(ui.apps, @"dist/apps-v1.png");
@@ -64,6 +80,8 @@ int main(int argc, char **argv) {
         [records.range selectItemAtIndex:0];
         [records refresh:nil];
         NSCAssert(records.rows.count == 2, @"应用统计错误");
+        dashboard.tabs.selectedSegment = 2;
+        [dashboard select:nil];
         snap(records.panel, @"dist/history-v1.png");
         [records.panel orderOut:nil];
         event(@"链路", @"网络断开", -1, -1);
@@ -81,7 +99,9 @@ int main(int argc, char **argv) {
         [s run:nil];
         [s run:nil];
         NSCAssert(!s.task, @"取消测速失败");
+        showPanelImpl(6);
         [s run:nil];
+        showPanelImpl(17);
         NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:12];
         while ((s.task || !tools.run.enabled || tools.reading) && limit.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
@@ -90,6 +110,7 @@ int main(int argc, char **argv) {
         for (NSButton *entry in sidebar.buttons)
             [sidebar select:entry];
         [sidebar select:sidebar.buttons[1]];
+        showPanelImpl(9);
         snap(ui.settings, @"dist/appearance-v1.png");
         [ui.settings orderOut:nil];
         NSCAssert([tools.info.stringValue containsString:@"IPv4"], @"本机详情异常");
