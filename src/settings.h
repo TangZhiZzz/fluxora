@@ -1,5 +1,5 @@
 #ifndef FLOW_VERSION
-#define FLOW_VERSION "1.1.1"
+#define FLOW_VERSION "1.2.0"
 #endif
 static NSString *version(void) { return @FLOW_VERSION; }
 static NSArray *fontNames(void) { return @[ @"系统", @"Menlo", @"Helvetica Neue", @"Courier" ]; }
@@ -132,7 +132,7 @@ static void showPanelImpl(int tag);
 }
 - (void)releases:(id)sender {
     [NSWorkspace.sharedWorkspace
-        openURL:[NSURL URLWithString:@"https://github.com/TangZhiZzz/netfluss-rs/releases"]];
+        openURL:[NSURL URLWithString:@"https://github.com/TangZhiZzz/fluxora/releases"]];
 }
 - (void)checkNow:(id)sender {
     if (!self.check.enabled || checking)
@@ -143,7 +143,7 @@ static void showPanelImpl(int tag);
     runTool(@"/usr/bin/curl",
             @[
                 @"-q", @"-fsS", @"--max-time", @"12",
-                @"https://api.github.com/repos/TangZhiZzz/netfluss-rs/releases/latest"
+                @"https://api.github.com/repos/TangZhiZzz/fluxora/releases/latest"
             ],
             15, ^(NSString *s, BOOL success) {
                 self.check.enabled = YES;
@@ -196,7 +196,7 @@ static void showPanelImpl(int tag);
     side.material = NSVisualEffectMaterialSidebar;
     [root addSubview:side];
     NSMutableArray *pages = [NSMutableArray array], *buttons = [NSMutableArray array];
-    label(side, NSMakeRect(20, 519, 120, 22), @"流速设置", 14);
+    label(side, NSMakeRect(20, 519, 120, 22), @"流光设置", 14);
     for (int i = 0; i < titles.count; i++) {
         PreferenceRow *b = [[PreferenceRow alloc] initWithFrame:NSMakeRect(10, 467 - 40 * i, 140, 36)];
         b.tag = i;
@@ -217,7 +217,7 @@ static void showPanelImpl(int tag);
     }
     self.buttons = buttons;
     self.pages = pages;
-    label(side, NSMakeRect(26, 24, 120, 20), [@"流速  " stringByAppendingString:version()], 12).textColor =
+    label(side, NSMakeRect(26, 24, 120, 20), [@"Fluxora  " stringByAppendingString:version()], 12).textColor =
         NSColor.secondaryLabelColor;
     NSView *v = pages[1];
     for (NSValue *val in @[
@@ -270,7 +270,7 @@ static void showPanelImpl(int tag);
     button(v, @"在访达中显示", 20, 248, 170, self, @selector(folder:));
     button(v, @"删除本地历史…", 206, 248, 180, self, @selector(erase:));
     v = pages[4];
-    label(v, NSMakeRect(25, 425, 420, 37), [@"流速  " stringByAppendingString:version()], 24);
+    label(v, NSMakeRect(25, 425, 420, 37), [@"Fluxora  " stringByAppendingString:version()], 24);
     [self flag:v key:@"autoCheck" name:@"每天自动检查 GitHub Release" y:364];
     self.check = button(v, @"检查更新", 20, 304, 140, self, @selector(checkNow:));
     button(v, @"打开下载页面 ↗", 177, 304, 180, self, @selector(releases:));

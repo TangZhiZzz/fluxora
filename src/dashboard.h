@@ -171,7 +171,7 @@ static BOOL pageVisible(int page) {
 - (instancetype)init {
     if (!(self = [super init]))
         return nil;
-    self.window = window(@"流速", 882, 694);
+    self.window = window(@"Fluxora · 流光", 882, 694);
     self.window.delegate = self;
     if (!checking) {
         NSApp.delegate = self;
@@ -209,7 +209,7 @@ static BOOL pageVisible(int page) {
                                         action:@selector(preferences:)];
     gear.frame = NSMakeRect(819, 650, 38, 32);
     gear.bordered = NO;
-    gear.toolTip = @"流速设置  ⌘,";
+    gear.toolTip = @"流光设置  ⌘,";
     gear.contentTintColor = NSColor.labelColor;
     gear.image = [gear.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration
                                                               configurationWithPointSize:17

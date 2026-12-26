@@ -2,23 +2,26 @@
 set -eu
 cd "$(dirname "$0")"
 cargo build --release --locked
-app="${FLOW_OUTPUT_DIR:-dist}/流速.app"
+app="${FLOW_OUTPUT_DIR:-dist}/Fluxora.app"
 mkdir -p "$app/Contents/MacOS"
 mkdir -p "$app/Contents/Resources"
 cp assets/Flow.icns "$app/Contents/Resources/Flow.icns"
-cp target/release/netfluss-rs "$app/Contents/MacOS/NetFlow"
+cp target/release/fluxora "$app/Contents/MacOS/Fluxora"
+mkdir -p "$app/Contents/Resources/zh-Hans.lproj"
+printf '%s\n' '"CFBundleDisplayName" = "Fluxora · 流光";' > "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleIconFile</key><string>Flow.icns</string>
-<key>CFBundleName</key><string>流速</string>
+<key>CFBundleName</key><string>Fluxora</string>
 <key>CFBundleIdentifier</key><string>io.github.tangzhizzz.netfluss-rs</string>
-<key>CFBundleExecutable</key><string>NetFlow</string>
+<key>CFBundleExecutable</key><string>Fluxora</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1.1</string>
-<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>10</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>CFBundleDisplayName</key><string>流速</string>
+<key>CFBundleDisplayName</key><string>Fluxora</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 </dict></plist>
 PLIST

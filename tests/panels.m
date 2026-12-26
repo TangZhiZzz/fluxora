@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
         NSCAssert(records.rows.count == 2 && [records.rows[0][1] isEqual:@"127.0.0.1"],
                   @"测速历史或隐私校验错误");
         NSCAssert(!dbError, @"SQLite 异常");
-        NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流速" ] ]);
+        NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流光" ] ]);
         NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");
         NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         sqlite3 *copy = NULL;

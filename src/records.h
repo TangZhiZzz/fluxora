@@ -184,7 +184,7 @@ static NSString *makeCSV(NSArray *rows) {
 static void exportRows(NSWindow *window, NSArray *rows) {
     NSString *csv = makeCSV(rows);
     NSSavePanel *save = NSSavePanel.savePanel;
-    save.nameFieldStringValue = [NSString stringWithFormat:@"流速-%@.csv", day(NSDate.date)];
+    save.nameFieldStringValue = [NSString stringWithFormat:@"Fluxora-%@.csv", day(NSDate.date)];
     [save beginSheetModalForWindow:window
                  completionHandler:^(NSModalResponse r) {
                      if (r == NSModalResponseOK) {
@@ -217,7 +217,7 @@ static Records *records;
 - (instancetype)init {
     if (!(self = [super init]))
         return nil;
-    self.panel = window(@"流速 · 历史记录", 806, 550);
+    self.panel = window(@"流光 · 历史记录", 806, 550);
     NSView *v = self.panel.contentView;
     self.kind = popup(v, @[ @"网卡日用量", @"应用用量", @"测速记录", @"断网记录" ], 12, 503, 140, self,
                       @selector(refresh:));

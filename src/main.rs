@@ -188,10 +188,10 @@ define_class!(
  let [d,u]=s.total.map(|x|net::amount(x as f64));
  add(&format!("累计    ↓ {d}      ↑ {u}"),0);
  line(menu);
- add("打开流速…",17);
+ add("打开流光…",17);
  add("设置…",9);
  line(menu);
- add("退出流速",8);
+ add("退出流光",8);
  });
  }
  #[unsafe(method(choose:))]

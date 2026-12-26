@@ -117,9 +117,9 @@ static NSWindow *window(NSString *title, int w, int h) {
     SMAppServiceStatus status = SMAppService.mainAppService.status;
     self.login.state = status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval;
     self.hint.stringValue = status == SMAppServiceStatusRequiresApproval
-                                ? @"等待批准，请打开登录项允许「流速」。"
+                                ? @"等待批准，请打开登录项允许「流光」。"
                             : status == SMAppServiceStatusEnabled ? @"登录后自动在菜单栏运行。"
-                                                                  : @"建议先将流速移至「应用程序」。";
+                                                                  : @"建议先将流光移至「应用程序」。";
     self.hint.toolTip = self.hint.stringValue;
 }
 - (void)syncDisplay {
@@ -217,7 +217,7 @@ static void divider(NSView *v, int y) {
     return b;
 }
 - (void)preferences {
-    self.settings = window(@"流速设置", 500, 566);
+    self.settings = window(@"流光设置", 500, 566);
     NSView *v = self.settings.contentView;
     NSView *sample = card(v, 476, 72);
     label(sample, NSMakeRect(17, 36, 120, 20), @"菜单栏预览", 14);
@@ -504,6 +504,17 @@ static void divider(NSView *v, int y) {
 @end
 #import "dashboard.h"
 void setupUI(NSStatusItem *item) {
+    // 调试程序没有应用包标识，首次更名时继承旧调试版的本机偏好。
+    if (!NSBundle.mainBundle.bundleIdentifier &&
+        ![NSProcessInfo.processInfo.arguments containsObject:@"--check"] &&
+        ![prefs() boolForKey:@"fluxoraMigrated"]) {
+        NSDictionary *old = [prefs() persistentDomainForName:@"netfluss-rs"];
+        for (NSString *key in old) {
+            if (![prefs() objectForKey:key])
+                [prefs() setObject:old[key] forKey:key];
+        }
+        [prefs() setBool:YES forKey:@"fluxoraMigrated"];
+    }
     startRecords();
     ui = [FlowUI new];
     ui.plot = [[FlowPlot alloc] initWithFrame:NSMakeRect(0, 0, 330, 152)];
@@ -521,7 +532,7 @@ void setupUI(NSStatusItem *item) {
                                      backing:NSBackingStoreBuffered
                                        defer:NO];
     toast.releasedWhenClosed = NO;
-    toast.title = @"流速提醒";
+    toast.title = @"流光提醒";
     toast.level = NSFloatingWindowLevel;
     notice = label(toast.contentView, NSMakeRect(14, 12, 360, 42), @"", 14);
     notice.maximumNumberOfLines = 2;
