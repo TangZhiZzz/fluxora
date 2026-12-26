@@ -1,39 +1,36 @@
-![流速图标](assets/preview.png)
+![流速应用图标](assets/preview.png)
 
 # 流速 · netfluss-rs
 
-使用 Rust 与 AppKit 实现的 macOS 菜单栏网络监控工具，独立于 NetFluss。
+macOS 菜单栏网络监控工具。Rust 负责网卡采样、按进程统计和菜单逻辑，原生 AppKit 视图使用 Objective-C 编写。项目独立于 NetFluss。
 
-## 使用
+## 安装
 
-双击 dist/流速.app。菜单栏每秒显示下载与上传速度，点击查看最近 30 个样本的趋势、峰值和本次累计流量。两条趋势各自按峰值缩放，重新打开菜单刷新详情。
+在 [Releases](https://github.com/TangZhiZzz/netfluss-rs/releases) 下载 Apple Silicon 版 ZIP，解压后将「流速.app」拖到「应用程序」，再打开。需要 macOS 13 或更高版本。应用仅本地临时签名，未经过 Apple 公证，系统可能阻止打开。可在本机从源码构建。
 
-默认汇总已启用的 en* 网卡，包含局域网通信。通过「监控网卡」可单选其他接口，切换后累计清零。单位可在十进制字节/秒与 Mbps 间切换。退出后清除数据与偏好。
+## v0.2.0
 
-系统测速会调用 macOS networkQuality 产生实际外网流量，使用系统路由，不绑定所选网卡。稍后重新打开菜单查看结果。常规监控只读取本地计数器。
+- 菜单栏上方青色显示下载，下方橙色显示上传。点开菜单查看最近 60 次采样的实时曲线，两条线共用纵轴，约每秒刷新。
+- 「流速设置」可选择并排显示、系统文字颜色、Mbps 单位以及暂停应用统计。偏好在本机保存，暂停会清空应用记录。
+- 「登录 Mac 时自动启动」默认关闭。流速使用 SMAppService 注册登录项。若需要批准，请前往系统设置 → 通用 → 登录项。
+- 「应用流量」显示系统范围的实时速率与累计收发量。约每 3 秒调用一次 nettop，先按进程名和 PID 计算增量，再合并同名进程。辅助进程可能单列，新进程首次采样前及短时进程的流量可能漏计。统计只保存在内存中。
+- 默认汇总启用的 en* 网卡，包含局域网通信。切换网卡会清零网卡统计，应用统计独立于该筛选。「清零统计」重置两类数据。
+- 系统测速使用 networkQuality，会消耗实际外网流量，遵循系统路由。稍后重新打开菜单查看结果。
 
-## 构建与验证
+## 开发
 
-在 macOS 上安装 Rust stable 和 Xcode Command Line Tools 后执行：
+在 Apple Silicon Mac 安装 Rust stable 与 Xcode Command Line Tools 后执行以下命令。
 
 ```sh
 cargo test --locked
 cargo clippy --locked -- -D warnings
 ./build.sh
 target/release/netfluss-rs --probe
-target/release/netfluss-rs --check
+dist/流速.app/Contents/MacOS/NetFlow --check
 open dist/流速.app
 ```
 
---probe 采样一秒，--check 需要图形桌面并检查菜单与定时器。构建产物采用本地临时签名，未公证。
-
-## v0.1.0
-
-首版提供网卡级监控。暂未实现按应用统计、跨会话历史、Wi-Fi 切换、VPN、DNS 配置和路由器管理。
-
-## v0.1.1
-
-新增双色箭头应用图标、原生菜单符号和网卡选中标记。应用仍由 Rust 实现，Swift 脚本仅用于重新生成图标。
+--probe 采样一秒。--check 需要图形桌面，检查菜单、视图、定时器和采样。Swift 脚本仅用于重新生成图标。
 
 ```sh
 mkdir -p target/Flow.iconset

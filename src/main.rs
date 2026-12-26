@@ -1,3 +1,4 @@
+mod apps;
 mod net;
 fn probe() -> std::io::Result<()> {
     let a = net::snapshot()?;
@@ -39,20 +40,17 @@ struct Monitor {
     result: String,
     job: Option<Receiver<String>>,
     bits: bool,
+    apps: apps::Apps,
 }
 thread_local! {static STATE:RefCell<Monitor>=RefCell::default();}
-fn graph(values: &[[f64; 2]], i: usize) -> String {
-    let peak = values.iter().map(|v| v[i]).fold(1., f64::max);
-    values
-        .iter()
-        .map(|v| {
-            if v[i] == 0. {
-                '·'
-            } else {
-                ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(7. * v[i] / peak).round() as usize]
-            }
-        })
-        .collect()
+unsafe extern "C" {
+    fn setupUI(item: Obj);
+    fn attachPlot(row: Obj);
+    fn showPanel(tag: i32);
+    fn options() -> i32;
+    fn toggleBits();
+    fn refreshUI(item: Obj, title: &NSString, data: *const f64, count: i32, rows: &NSString);
+    fn checkUI(item: Obj);
 }
 fn speed(n: f64, bits: bool) -> String {
     if bits {
@@ -95,6 +93,14 @@ impl Monitor {
             self.result = s;
             self.job = None
         }
+        let flags = unsafe { options() };
+        self.bits = flags & 1 != 0;
+        if flags & 2 == 0 {
+            self.apps.sample(self.bits);
+        } else {
+            self.apps = apps::Apps::default();
+            self.apps.rows = "统计已暂停".into();
+        }
         let now = Instant::now();
         let title = if let Ok(map) = net::snapshot() {
             let dt = self
@@ -108,14 +114,14 @@ impl Monitor {
             }
             let rates = diff.map(|x| x as f64 / dt);
             self.history.push(rates);
-            if self.history.len() > 30 {
+            if self.history.len() > 60 {
                 self.history.remove(0);
             }
             if !self.selected.is_empty() && !self.prev.contains_key(&self.selected) {
                 format!("{} 离线", self.selected)
             } else {
                 format!(
-                    "↓{}  ↑{}",
+                    "↓ {}\n↑ {}",
                     speed(rates[0], self.bits),
                     speed(rates[1], self.bits)
                 )
@@ -124,8 +130,13 @@ impl Monitor {
             "网络采样失败".into()
         };
         unsafe {
-            let button: Obj = msg_send![self.item, button];
-            let _: () = msg_send![button,setTitle:&*NSString::from_str(&title)];
+            refreshUI(
+                self.item,
+                &NSString::from_str(&title),
+                self.history.as_ptr().cast(),
+                self.history.len() as i32,
+                &NSString::from_str(&self.apps.rows),
+            );
         }
     }
     fn reset(&mut self) {
@@ -156,7 +167,9 @@ fn row(menu: Obj, target: &Handler, title: &str, tag: isize) -> Obj {
             4 => "arrow.left.arrow.right",
             5 => "arrow.counterclockwise",
             6 => "speedometer",
-            7 => "gearshape",
+            7 => "network",
+            9 => "gearshape",
+            10 => "chart.bar",
             8 => "power",
             _ => return item,
         };
@@ -181,11 +194,7 @@ define_class!(
  STATE.with_borrow(|s|unsafe{
  let _:()=msg_send![menu,removeAllItems];
  let add=|title:&str,tag|row(menu,self,title,tag);
- add("流速  ·  最近 30 次采样",0);
- for i in 0..2{
- let peak=s.history.iter().map(|v|v[i]).fold(0.,f64::max);
- add(&format!("{}  {}   峰值 {}",["↓","↑"][i],graph(&s.history,i),speed(peak,s.bits)),0);
- }
+ attachPlot(add("",0));
  let [d,u]=s.total.map(|x|net::amount(x as f64));
  add(&format!("累计    ↓ {d}      ↑ {u}"),0);
  line(menu);
@@ -200,12 +209,14 @@ define_class!(
  if name==&s.selected{let _:()=msg_send![entry,setState:1isize];}
  }
  add(if s.bits{"切换到字节/秒"}else{"切换到 Mbps"},4);
+ add("应用流量…",10);
  add("清零统计",5);
  line(menu);
  if !s.result.is_empty(){add(&s.result,0);}
  add(if s.job.is_some(){"正在测速…"}else{"开始系统测速（消耗流量）"},if s.job.is_some(){0}else{6});
  add("打开网络设置…",7);
  line(menu);
+ add("流速设置…",9);
  add("退出流速",8);
  });
  }
@@ -215,8 +226,9 @@ define_class!(
  let tag:isize=msg_send![item,tag];
  match tag{
  2|3=>{let title:Retained<NSString>=msg_send![item,title];s.selected=if tag==2{String::new()}else{title.to_string()};s.reset();}
- 4=>s.bits = !s.bits,
- 5=>s.reset(),
+ 4=>{toggleBits();s.bits = !s.bits;},
+ 9|10=>showPanel(tag as i32),
+ 5=>{s.reset();s.apps=apps::Apps::default();},
  6=>{let(tx,rx)=mpsc::channel();s.job=Some(rx);s.result.clear();std::thread::spawn(move||{let _=tx.send(measure());});}
  7=>{let _=Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Network-Settings.extension").status();}
  8=>{let app:Obj=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
@@ -244,6 +256,7 @@ fn main() {
         let _: () = msg_send![&*item,setMenu:&*menu];
         STATE.with_borrow_mut(|s| {
             s.item = Retained::as_ptr(&item) as Obj;
+            setupUI(s.item);
             s.tick()
         });
         let nil: Obj = std::ptr::null_mut();
@@ -254,7 +267,11 @@ fn main() {
             let _: () = msg_send![&*handler,menuNeedsUpdate:&*menu];
             let until: Obj = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:2.3f64];
             let _: () = msg_send![run,runUntilDate:until];
-            STATE.with_borrow(|s| assert!(s.history.len() >= 3));
+            STATE.with_borrow(|s| {
+                checkUI(s.item);
+                assert!(s.history.len() >= 3);
+                println!("采样进程数 {}", s.apps.prev_count());
+            });
             let count: isize = msg_send![&*menu, numberOfItems];
             assert!(count >= 10);
             let quit: Obj = msg_send![&*menu,itemAtIndex:count-1];

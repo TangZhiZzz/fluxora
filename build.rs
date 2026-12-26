@@ -1,0 +1,22 @@
+use std::{env, process::Command};
+fn main() {
+    println!("cargo:rerun-if-changed=src/views.m");
+    let obj = format!("{}/views.o", env::var("OUT_DIR").unwrap());
+    assert!(
+        Command::new("xcrun")
+            .args([
+                "clang",
+                "-fobjc-arc",
+                "-mmacosx-version-min=13.0",
+                "-c",
+                "src/views.m",
+                "-o",
+                &obj
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-arg={obj}");
+    println!("cargo:rustc-link-lib=framework=ServiceManagement");
+}
