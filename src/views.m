@@ -204,14 +204,14 @@ static void divider(NSView *v,int y){
 }
 -(void)sortTraffic{
     NSSortDescriptor *d=self.table.sortDescriptors.firstObject;
-    NSInteger col=d?d.key.integerValue:5;
+    NSInteger col=d?d.key.integerValue:-1;
     BOOL asc=d.ascending;
     self.rows=[self.rawRows sortedArrayUsingComparator:^NSComparisonResult(NSArray *a,NSArray *b){
         NSComparisonResult r;
         if(col==0)r=[a[0] localizedStandardCompare:b[0]];
         else{
-            long long x=col==5?[a[5] longLongValue]+[a[6] longLongValue]:[a[col+4] longLongValue];
-            long long y=col==5?[b[5] longLongValue]+[b[6] longLongValue]:[b[col+4] longLongValue];
+            long long x=col<0?[a[6] longLongValue]+[a[7] longLongValue]:[a[col+5] longLongValue];
+            long long y=col<0?[b[6] longLongValue]+[b[7] longLongValue]:[b[col+5] longLongValue];
             r=x<y?NSOrderedAscending:x>y?NSOrderedDescending:NSOrderedSame;
         }
         if(!r)return [a[0] localizedStandardCompare:b[0]];
@@ -230,34 +230,34 @@ static void divider(NSView *v,int y){
     NSArray *sum=nil;
     for(NSString *line in [rows componentsSeparatedByString:@"\n"]){
         NSArray *fields=[line componentsSeparatedByString:@"\t"];
-        if(fields.count!=9)continue;
+        if(fields.count!=11)continue;
         if(!sum)sum=fields;else [entries addObject:fields];
     }
-    for(int i=0;i<5;i++){
+    for(int i=0;i<6;i++){
         NSTextField *f=self.footer[i];
         f.stringValue=i==0?[NSString stringWithFormat:@"合计 · %lu 项",(unsigned long)entries.count]:sum?sum[i]:@"—";
         f.toolTip=f.stringValue;
     }
-    if(!entries.count)[entries addObject:@[!sum&&rows.length?rows:@"等待活跃应用…",@"—",@"—",@"—",@"—",@"0",@"0",@"0",@"0"]];
+    if(!entries.count)[entries addObject:@[!sum&&rows.length?rows:@"等待活跃应用…",@"—",@"—",@"—",@"—",@"—",@"0",@"0",@"0",@"0",@"0"]];
     self.rawRows=entries;[self sortTraffic];
 }
 -(void)traffic{
-    self.apps=window(@"应用流量",780,490);
+    self.apps=window(@"应用流量",882,490);
     NSView *v=self.apps.contentView;
     label(v,NSMakeRect(20,448,590,22),@"全系统 · 按进程名合并 · 点击列名排序，再次点击反向排序",13);
     NSButton *reset=[NSButton buttonWithTitle:@"按实时总速排序" target:self action:@selector(defaultOrder:)];
-    reset.frame=NSMakeRect(611,444,155,30);[v addSubview:reset];
-    NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(14,82,752,350)];
+    reset.frame=NSMakeRect(713,444,155,30);[v addSubview:reset];
+    NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(14,82,854,350)];
     scroll.hasVerticalScroller=YES;
     self.table=[[NSTableView alloc]initWithFrame:scroll.bounds];
     self.table.allowsColumnReordering=NO;
     self.table.columnAutoresizingStyle=NSTableViewNoColumnAutoresizing;
     self.table.intercellSpacing=NSMakeSize(6,2);
-    NSArray *names=@[@"应用 / 进程",@"↓ 下载",@"↑ 上传",@"累计下载",@"累计上传"];
+    NSArray *names=@[@"应用 / 进程",@"↓ 下载",@"↑ 上传",@"累计下载",@"累计上传",@"总计"];
     NSMutableArray *footer=[NSMutableArray array];
-    for(int i=0;i<5;i++){
+    for(int i=0;i<6;i++){
         NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@(i).stringValue];
-        col.title=names[i];col.width=i?124:205;col.resizingMask=NSTableColumnNoResizing;
+        col.title=names[i];col.width=i?117:195;col.resizingMask=NSTableColumnNoResizing;
         col.sortDescriptorPrototype=[NSSortDescriptor sortDescriptorWithKey:col.identifier ascending:i==0];
         [self.table addTableColumn:col];
         NSRect rect=[self.table rectOfColumn:i];
@@ -270,7 +270,7 @@ static void divider(NSView *v,int y){
     self.table.delegate=self;self.table.dataSource=self;self.table.rowHeight=24;
     self.table.usesAlternatingRowBackgroundColors=YES;
     scroll.documentView=self.table;[v addSubview:scroll];
-    label(v,NSMakeRect(18,13,745,20),@"约每 3 秒更新。合计包含所有已采样进程，不受网卡筛选影响，短时进程可能漏计。",12).textColor=NSColor.secondaryLabelColor;
+    label(v,NSMakeRect(18,13,745,20),@"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。",12).textColor=NSColor.secondaryLabelColor;
 }
 @end
 
@@ -326,13 +326,14 @@ void refreshUI(NSStatusItem *item,NSString *title,const double *data,int count,N
 }
 void checkUI(NSStatusItem *item){
  NSString *old=ui.lastRows;
- [ui loadRows:@"合计\t1.9 MB/s\t0\t1.9 MB\t0\t1900000\t0\t1900000\t0\nA\t900 KB/s\t0\t900 KB\t0\t900000\t0\t900000\t0\nB\t1 MB/s\t0\t1 MB\t0\t1000000\t0\t1000000\t0"];
- for(int i=1;i<=3;i+=2){
-    NSSortDescriptor *sort=ui.table.tableColumns[i].sortDescriptorPrototype;
+ [ui loadRows:@"合计\t1.9 MB/s\t0\t1.9 MB\t500 KB\t2.4 MB\t1900000\t0\t1900000\t500000\t2400000\nA\t900 KB/s\t0\t900 KB\t500 KB\t1.4 MB\t900000\t0\t900000\t500000\t1400000\nB\t1 MB/s\t0\t1 MB\t0\t1 MB\t1000000\t0\t1000000\t0\t1000000"];
+ NSCAssert([ui.footer[5].stringValue isEqual:@"2.4 MB"],@"总计错误");
+ for(int i=1;i<=5;i+=2){
+     NSSortDescriptor *sort=ui.table.tableColumns[i].sortDescriptorPrototype;
     ui.table.sortDescriptors=@[sort];
-    NSCAssert([ui.rows[0][0] isEqual:@"B"],@"数值降序失败");
+    NSCAssert([ui.rows[0][0] isEqual:(i==5?@"A":@"B")],@"数值降序失败");
     ui.table.sortDescriptors=@[sort.reversedSortDescriptor];
-    NSCAssert([ui.rows[0][0] isEqual:@"A"] && [ui.footer[3].stringValue isEqual:@"1.9 MB"],@"升序或合计错误");
+    NSCAssert([ui.rows[0][0] isEqual:(i==5?@"B":@"A")] && [ui.footer[3].stringValue isEqual:@"1.9 MB"],@"升序或合计错误");
  }
  [ui defaultOrder:nil];[ui loadRows:old];
  [ui.speed.mode selectItemAtIndex:1];[ui.speed updateMode:nil];

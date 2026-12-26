@@ -91,17 +91,19 @@ fn grouped() {
     assert_eq!(total.len(), 1);
 }
 
-// 第一行用于固定合计栏，后四列保留未舍入数值供表头排序。
+// 第一行用于固定合计栏，后五列保留未舍入数值供表头排序。
 fn render(total: &Map, current: &Map, dt: f64, bits: bool) -> String {
     let mut sums = [0u64; 4];
     let format_row = |name: &str, [d, u, td, tu]: [u64; 4]| {
         let name = name.replace(['\t', '\n', '\r'], " ");
+        let combined = td + tu;
         format!(
-            "{name}\t{}\t{}\t{}\t{}\t{d}\t{u}\t{td}\t{tu}",
+            "{name}\t{}\t{}\t{}\t{}\t{}\t{d}\t{u}\t{td}\t{tu}\t{combined}",
             crate::speed(d as f64 / dt, bits),
             crate::speed(u as f64 / dt, bits),
             amount(td as f64),
-            amount(tu as f64)
+            amount(tu as f64),
+            amount(combined as f64)
         )
     };
     let mut rows = Vec::new();
@@ -123,7 +125,23 @@ fn sum_before_rounding() {
     let rows = render(&total, &active, 2., false);
     assert_eq!(
         rows.lines().next().unwrap(),
-        "合计\t2.5 KB/s\t40 B/s\t1.9 MB\t25 B\t5000\t80\t1900000\t25"
+        "合计\t2.5 KB/s\t40 B/s\t1.9 MB\t25 B\t1.9 MB\t5000\t80\t1900000\t25\t1900025"
     );
-    assert!(rows.lines().last().unwrap().ends_with("\t0\t0\t900000\t10"));
+    assert!(
+        rows.lines()
+            .last()
+            .unwrap()
+            .ends_with("\t0\t0\t900000\t10\t900010")
+    );
+}
+
+#[test]
+fn combined_traffic() {
+    let total = Map::from([("a".into(), [750000, 500000]), ("b".into(), [0, 750000])]);
+    let text = render(&total, &Map::new(), 3., true);
+    let values: Vec<_> = text
+        .lines()
+        .map(|line| line.split('\t').nth(5).unwrap())
+        .collect();
+    assert_eq!(values, ["2.0 MB", "1.2 MB", "750 KB"]);
 }
