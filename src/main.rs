@@ -1,4 +1,5 @@
 mod apps;
+mod identity;
 mod net;
 fn probe() -> std::io::Result<()> {
     let a = net::snapshot()?;
@@ -43,6 +44,9 @@ unsafe extern "C" {
     fn options() -> i32;
     fn toggleBits();
     fn refreshUI(item: Obj, title: &NSString, data: *const f64, count: i32, rows: &NSString);
+    fn clearSamples();
+    fn recordNetwork(d: u64, u: u64);
+    fn recordApps(rows: &NSString, seconds: f64);
     fn checkUI(item: Obj);
 }
 fn speed(n: f64, bits: bool) -> String {
@@ -69,6 +73,9 @@ impl Monitor {
                 .replace(now)
                 .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
             let diff = net::delta(&self.prev, &map, &self.selected);
+            unsafe {
+                recordNetwork(diff[0], diff[1]);
+            }
             self.prev = map;
             for (total, d) in self.total.iter_mut().zip(diff) {
                 *total += d
@@ -131,6 +138,10 @@ fn row(menu: Obj, target: &Handler, title: &str, tag: isize) -> Obj {
             7 => "network",
             9 => "gearshape",
             10 => "chart.bar",
+            11 => "clock.arrow.circlepath",
+            12 => "waveform.path.ecg",
+            13 => "wrench.and.screwdriver",
+            14 => "list.bullet",
             8 => "power",
             _ => return item,
         };
@@ -171,9 +182,13 @@ define_class!(
  }
  add(if s.bits{"切换到字节/秒"}else{"切换到 Mbps"},4);
  add("应用流量…",10);
- add("清零统计",5);
+ add("历史流量…",11);
+ add("清零本次统计",5);
  line(menu);
  add("网络测速…",6);
+ add("测速与断网记录…",14);
+ add("网络详情与延迟…",12);
+ add("网络工具箱…",13);
  add("打开网络设置…",7);
  line(menu);
  add("流速设置…",9);
@@ -187,8 +202,8 @@ define_class!(
  match tag{
  2|3=>{let title:Retained<NSString>=msg_send![item,title];s.selected=if tag==2{String::new()}else{title.to_string()};s.reset();}
  4=>{toggleBits();s.bits = !s.bits;},
- 6|9|10=>showPanel(tag as i32),
- 5=>{s.reset();s.apps=apps::Apps::default();},
+ 6|9|10|11|12|13|14=>showPanel(tag as i32),
+ 5=>{s.reset();s.apps=apps::Apps::default();clearSamples();},
  7=>{let _=Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Network-Settings.extension").status();}
  8=>{let app:Obj=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
  _=>{}

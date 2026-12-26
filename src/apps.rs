@@ -17,13 +17,19 @@ fn parse(data: &str) -> Map {
         })
         .collect()
 }
-fn accumulate(prev: &Map, next: &Map, total: &mut Map) -> Map {
+fn accumulate(
+    prev: &Map,
+    next: &Map,
+    total: &mut Map,
+    owners: &crate::identity::Identities,
+) -> Map {
     let mut current = Map::new();
     for (id, counts) in next {
         let Some(old) = prev.get(id) else { continue };
         let Some((name, _)) = id.rsplit_once('.') else {
             continue;
         };
+        let name = owners.get(id, name);
         for i in 0..2 {
             let n = counts[i].saturating_sub(old[i]);
             if n > 0 {
@@ -37,6 +43,7 @@ fn accumulate(prev: &Map, next: &Map, total: &mut Map) -> Map {
 #[derive(Default)]
 pub struct Apps {
     prev: Map,
+    owners: crate::identity::Identities,
     total: Map,
     last: Option<Instant>,
     rx: Option<Receiver<Map>>,
@@ -61,9 +68,13 @@ impl Apps {
                 .last
                 .replace(now)
                 .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
-            let current = accumulate(&self.prev, &map, &mut self.total);
+            self.owners.refresh(map.keys().cloned());
+            let current = accumulate(&self.prev, &map, &mut self.total, &self.owners);
             self.prev = map;
             self.rows = render(&self.total, &current, dt, bits);
+            unsafe {
+                crate::recordApps(&objc2_foundation::NSString::from_str(&self.rows), dt);
+            }
         }
         if self.last.is_some_and(|t| t.elapsed().as_secs() < 2) {
             return;
@@ -87,7 +98,10 @@ fn grouped() {
     let a = parse(",bytes_in,bytes_out,\na.b.1,5,8,\na.b.2,6,3,");
     let b = parse("a.b.1,8,6,\na.b.2,9,5,\nnew.3,500,400,");
     let mut total = Map::new();
-    assert_eq!(accumulate(&a, &b, &mut total)["a.b"], [6, 2]);
+    assert_eq!(
+        accumulate(&a, &b, &mut total, &Default::default())["a.b"],
+        [6, 2]
+    );
     assert_eq!(total.len(), 1);
 }
 

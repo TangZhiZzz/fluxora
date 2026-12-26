@@ -1,0 +1,119 @@
+#import "views.m"
+static void snap(NSWindow *win, NSString *path) {
+    [win orderFrontRegardless];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+    NSView *v = win.contentView;
+    [v layoutSubtreeIfNeeded];
+    NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+    [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+    NSImage *pic = [[NSImage alloc] initWithSize:v.bounds.size];
+    [pic lockFocus];
+    [NSColor.windowBackgroundColor setFill];
+    NSRectFill(v.bounds);
+    [rep drawInRect:v.bounds
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:NO
+                 hints:nil];
+    [pic unlockFocus];
+    [[[NSBitmapImageRep imageRepWithData:pic.TIFFRepresentation]
+        representationUsingType:NSBitmapImageFileTypePNG
+                     properties:@{}] writeToFile:path atomically:YES];
+}
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSCAssert([NSProcessInfo.processInfo.arguments containsObject:@"--check"], @"测试必须使用内存数据库");
+        NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:100];
+        setupUI(item);
+        NSCAssert(checking && db && !dbError, @"数据库初始化失败");
+        NSCAssert(newer(@"v1.1.0") && !newer(@"v0.9.9"), @"更新版本比较异常");
+        NSCAssert(validHost(@"localhost") && !validHost(@"-f") && !validHost(@"a b"), @"主机名校验异常");
+        NSCAssert(pingTime(@"64 bytes ttl=1 time=2.33 ms") == 2.33, @"延迟解析失败");
+        recordNetwork(1000, 2000);
+        recordNetwork(3000, 4000);
+        saveDelta(day([NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitDay
+                                                             value:-1
+                                                            toDate:NSDate.date
+                                                           options:0]),
+                  @"", 9, 0);
+        NSString *demo =
+            @"合计\t1.9 MB/s\t0\t1.9 MB\t500 KB\t2.4 MB\t1900000\t0\t1900000\t500000\t2400000\n示例 A\t900 "
+            @"KB/s\t0 B/s\t900 KB\t500 KB\t1.4 MB\t900000\t0\t900000\t500000\t1400000\n示例 B\t1 MB/s\t0 "
+            @"B/s\t1 MB\t0 B\t1 MB\t1000000\t0\t1000000\t0\t1000000";
+        recordApps(demo, 1);
+        [ui loadRows:demo];
+        ui.chosen = @"示例 B";
+        [ui updatePlot];
+        ui.search.stringValue = @"示例 B";
+        [ui filterApps:nil];
+        NSCAssert(ui.rows.count == 1, @"搜索失败");
+        ui.search.stringValue = @"";
+        [ui filterApps:nil];
+        snap(ui.apps, @"dist/apps-v1.png");
+        [ui.apps orderOut:nil];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 1 && records.plot.points.count == 1 &&
+                      [records.plot.points[0][0] intValue] == 4000,
+                  @"今日流量错误");
+        [records.range selectItemAtIndex:1];
+        [records refresh:nil];
+        NSCAssert([records.plot.points[0][0] intValue] == 9, @"昨日错误");
+        [records.kind selectItemAtIndex:1];
+        [records.range selectItemAtIndex:0];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 2, @"应用统计错误");
+        snap(records.panel, @"dist/history-v1.png");
+        [records.panel orderOut:nil];
+        event(@"链路", @"网络断开", -1, -1);
+        [records.kind selectItemAtIndex:3];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 1, @"断网历史错误");
+        [tools details:nil];
+        [tools.host setStringValue:@"127.0.0.1"];
+        [tools execute:nil];
+        FlowSpeed *s = ui.speed;
+        [s.mode selectItemAtIndex:3];
+        [s updateMode:nil];
+        NSString *url = [NSString stringWithUTF8String:argv[1]];
+        s.address.stringValue = [NSString stringWithFormat:@"%@?private=1 %@?private=2", url, url];
+        [s run:nil];
+        [s run:nil];
+        NSCAssert(!s.task, @"取消测速失败");
+        [s run:nil];
+        NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:12];
+        while ((s.task || !tools.run.enabled || tools.reading) && limit.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        NSCAssert(s.successCount == 2, @"多节点失败");
+        NSCAssert([tools.output.string containsString:@"time="], @"本机 Ping 异常");
+        for (NSButton *entry in sidebar.buttons)
+            [sidebar select:entry];
+        [sidebar select:sidebar.buttons[1]];
+        snap(ui.settings, @"dist/appearance-v1.png");
+        [ui.settings orderOut:nil];
+        NSCAssert([tools.info.stringValue containsString:@"IPv4"], @"本机详情异常");
+        [records.kind selectItemAtIndex:2];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 2 && [records.rows[0][1] isEqual:@"127.0.0.1"],
+                  @"测速历史或隐私校验错误");
+        NSCAssert(!dbError, @"SQLite 异常");
+        NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流速" ] ]);
+        NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");
+        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        sqlite3 *copy = NULL;
+        NSCAssert(sqlite3_open(path.fileSystemRepresentation, &copy) == SQLITE_OK, @"临时数据库不可用");
+        sqlite3_backup *backup = sqlite3_backup_init(copy, "main", db, "main");
+        NSCAssert(backup && sqlite3_backup_step(backup, -1) == SQLITE_DONE, @"写入失败");
+        sqlite3_backup_finish(backup);
+        sqlite3_close(copy);
+        sqlite3_close(db);
+        NSCAssert(sqlite3_open(path.fileSystemRepresentation, &db) == SQLITE_OK, @"无法重开");
+        NSArray *saved = query(@"SELECT sum(down) FROM daily WHERE name=''", @[]);
+        NSCAssert([saved[0][0] intValue] == 4009, @"重开历史不一致");
+        sqlite3_close(db);
+        db = NULL;
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        NSLog(@"本地历史、应用筛选、网络详情、Ping 与多节点测速通过");
+    }
+}

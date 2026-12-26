@@ -2,6 +2,13 @@ use std::{env, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=src/views.m");
     println!("cargo:rerun-if-changed=src/speed.h");
+    for file in ["records.h", "tools.h", "settings.h"] {
+        println!("cargo:rerun-if-changed=src/{file}");
+    }
+    for framework in ["CoreWLAN", "SystemConfiguration", "Network"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
+    println!("cargo:rustc-link-lib=sqlite3");
     let obj = format!("{}/views.o", env::var("OUT_DIR").unwrap());
     assert!(
         Command::new("xcrun")
