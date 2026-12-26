@@ -1,6 +1,7 @@
 use std::{env, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=src/views.m");
+    println!("cargo:rerun-if-changed=src/speed.h");
     let obj = format!("{}/views.o", env::var("OUT_DIR").unwrap());
     assert!(
         Command::new("xcrun")

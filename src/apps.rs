@@ -63,26 +63,7 @@ impl Apps {
                 .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
             let current = accumulate(&self.prev, &map, &mut self.total);
             self.prev = map;
-            let mut list: Vec<_> = self.total.iter().collect();
-            list.sort_by_key(|(k, v)| {
-                std::cmp::Reverse((current.get(*k).map_or(0, |a| a[0] + a[1]), v[0] + v[1]))
-            });
-            self.rows = list
-                .into_iter()
-                .map(|(k, v)| {
-                    let [d, u] = current
-                        .get(k)
-                        .copied()
-                        .unwrap_or_default()
-                        .map(|n| crate::speed(n as f64 / dt, bits));
-                    format!(
-                        "{k}\t{d}\t{u}\t{}\t{}",
-                        amount(v[0] as f64),
-                        amount(v[1] as f64)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            self.rows = render(&self.total, &current, dt, bits);
         }
         if self.last.is_some_and(|t| t.elapsed().as_secs() < 2) {
             return;
@@ -108,4 +89,41 @@ fn grouped() {
     let mut total = Map::new();
     assert_eq!(accumulate(&a, &b, &mut total)["a.b"], [6, 2]);
     assert_eq!(total.len(), 1);
+}
+
+// 第一行用于固定合计栏，后四列保留未舍入数值供表头排序。
+fn render(total: &Map, current: &Map, dt: f64, bits: bool) -> String {
+    let mut sums = [0u64; 4];
+    let format_row = |name: &str, [d, u, td, tu]: [u64; 4]| {
+        let name = name.replace(['\t', '\n', '\r'], " ");
+        format!(
+            "{name}\t{}\t{}\t{}\t{}\t{d}\t{u}\t{td}\t{tu}",
+            crate::speed(d as f64 / dt, bits),
+            crate::speed(u as f64 / dt, bits),
+            amount(td as f64),
+            amount(tu as f64)
+        )
+    };
+    let mut rows = Vec::new();
+    for (name, [td, tu]) in total {
+        let [d, u] = current.get(name).copied().unwrap_or_default();
+        let values = [d, u, *td, *tu];
+        for (sum, value) in sums.iter_mut().zip(values) {
+            *sum += value;
+        }
+        rows.push(format_row(name, values));
+    }
+    rows.insert(0, format_row("合计", sums));
+    rows.join("\n")
+}
+#[test]
+fn sum_before_rounding() {
+    let total = Map::from([("a".into(), [1000000, 15]), ("b".into(), [900000, 10])]);
+    let active = Map::from([("a".into(), [5000, 80])]);
+    let rows = render(&total, &active, 2., false);
+    assert_eq!(
+        rows.lines().next().unwrap(),
+        "合计\t2.5 KB/s\t40 B/s\t1.9 MB\t25 B\t5000\t80\t1900000\t25"
+    );
+    assert!(rows.lines().last().unwrap().ends_with("\t0\t0\t900000\t10"));
 }

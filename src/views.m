@@ -40,10 +40,14 @@ static NSTextField *label(NSView *parent,NSRect frame,NSString *text,CGFloat siz
 }
 @end
 
+@class FlowSpeed;
 @interface FlowUI:NSObject<NSTableViewDataSource,NSTableViewDelegate>
 @property NSWindow *settings,*apps;
 @property FlowPlot *plot;
-@property NSArray *rows;
+@property NSArray *rows,*rawRows;
+@property NSArray<NSTextField *> *footer;
+@property NSString *lastRows;
+@property FlowSpeed *speed;
 @property NSTableView *table;
 @property NSTextField *hint;
 @property NSSwitch *login,*stats;
@@ -56,6 +60,7 @@ static NSWindow *window(NSString *title,int w,int h){
  NSWindow *win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,w,h) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
  win.releasedWhenClosed=NO;win.title=title;[win center];return win;
 }
+#import "speed.h"
 @implementation FlowUI
 -(void)loginState{
  SMAppServiceStatus status=SMAppService.mainAppService.status;
@@ -197,21 +202,75 @@ static void divider(NSView *v,int y){
  if(i==1||i==2)f.textColor=ink((int)i-1);
  return f;
 }
+-(void)sortTraffic{
+    NSSortDescriptor *d=self.table.sortDescriptors.firstObject;
+    NSInteger col=d?d.key.integerValue:5;
+    BOOL asc=d.ascending;
+    self.rows=[self.rawRows sortedArrayUsingComparator:^NSComparisonResult(NSArray *a,NSArray *b){
+        NSComparisonResult r;
+        if(col==0)r=[a[0] localizedStandardCompare:b[0]];
+        else{
+            long long x=col==5?[a[5] longLongValue]+[a[6] longLongValue]:[a[col+4] longLongValue];
+            long long y=col==5?[b[5] longLongValue]+[b[6] longLongValue]:[b[col+4] longLongValue];
+            r=x<y?NSOrderedAscending:x>y?NSOrderedDescending:NSOrderedSame;
+        }
+        if(!r)return [a[0] localizedStandardCompare:b[0]];
+        return asc?r:-r;
+    }];
+    [self.table reloadData];
+}
+-(void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)previous{
+    [self sortTraffic];
+}
+-(void)defaultOrder:(id)sender{self.table.sortDescriptors=@[];}
+-(void)loadRows:(NSString *)rows{
+    if([self.lastRows isEqual:rows])return;
+    self.lastRows=rows;
+    NSMutableArray *entries=[NSMutableArray array];
+    NSArray *sum=nil;
+    for(NSString *line in [rows componentsSeparatedByString:@"\n"]){
+        NSArray *fields=[line componentsSeparatedByString:@"\t"];
+        if(fields.count!=9)continue;
+        if(!sum)sum=fields;else [entries addObject:fields];
+    }
+    for(int i=0;i<5;i++){
+        NSTextField *f=self.footer[i];
+        f.stringValue=i==0?[NSString stringWithFormat:@"合计 · %lu 项",(unsigned long)entries.count]:sum?sum[i]:@"—";
+        f.toolTip=f.stringValue;
+    }
+    if(!entries.count)[entries addObject:@[!sum&&rows.length?rows:@"等待活跃应用…",@"—",@"—",@"—",@"—",@"0",@"0",@"0",@"0"]];
+    self.rawRows=entries;[self sortTraffic];
+}
 -(void)traffic{
- self.apps=window(@"应用流量",700,430);
- NSView *v=self.apps.contentView;
- label(v,NSMakeRect(18,390,670,22),@"全系统 · 按进程名合并 · 按当前流量排序 · 约每 3 秒更新",13);
- NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(14,40,672,340)];
- scroll.hasVerticalScroller=YES;
- self.table=[[NSTableView alloc]initWithFrame:scroll.bounds];
- NSArray *names=@[@"应用 / 进程",@"↓ 下载",@"↑ 上传",@"累计下载",@"累计上传"];
- for(int i=0;i<5;i++){
- NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@(i).stringValue];
- col.title=names[i];col.width=i?107:196;[self.table addTableColumn:col];
- }
- self.table.delegate=self;self.table.dataSource=self;self.table.rowHeight=24;self.table.usesAlternatingRowBackgroundColors=YES;
- scroll.documentView=self.table;[v addSubview:scroll];
- label(v,NSMakeRect(18,9,670,21),@"仅统计运行期间采样到的增量，短时进程可能漏计。网卡筛选不影响此表。",12);
+    self.apps=window(@"应用流量",780,490);
+    NSView *v=self.apps.contentView;
+    label(v,NSMakeRect(20,448,590,22),@"全系统 · 按进程名合并 · 点击列名排序，再次点击反向排序",13);
+    NSButton *reset=[NSButton buttonWithTitle:@"按实时总速排序" target:self action:@selector(defaultOrder:)];
+    reset.frame=NSMakeRect(611,444,155,30);[v addSubview:reset];
+    NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(14,82,752,350)];
+    scroll.hasVerticalScroller=YES;
+    self.table=[[NSTableView alloc]initWithFrame:scroll.bounds];
+    self.table.allowsColumnReordering=NO;
+    self.table.columnAutoresizingStyle=NSTableViewNoColumnAutoresizing;
+    self.table.intercellSpacing=NSMakeSize(6,2);
+    NSArray *names=@[@"应用 / 进程",@"↓ 下载",@"↑ 上传",@"累计下载",@"累计上传"];
+    NSMutableArray *footer=[NSMutableArray array];
+    for(int i=0;i<5;i++){
+        NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@(i).stringValue];
+        col.title=names[i];col.width=i?124:205;col.resizingMask=NSTableColumnNoResizing;
+        col.sortDescriptorPrototype=[NSSortDescriptor sortDescriptorWithKey:col.identifier ascending:i==0];
+        [self.table addTableColumn:col];
+        NSRect rect=[self.table rectOfColumn:i];
+        NSTextField *f=label(v,NSMakeRect(17+rect.origin.x,48,col.width,21),@"—",13);
+        f.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold];
+        if(i==1||i==2)f.textColor=ink(i-1);
+        [footer addObject:f];
+    }
+    self.footer=footer;
+    self.table.delegate=self;self.table.dataSource=self;self.table.rowHeight=24;
+    self.table.usesAlternatingRowBackgroundColors=YES;
+    scroll.documentView=self.table;[v addSubview:scroll];
+    label(v,NSMakeRect(18,13,745,20),@"约每 3 秒更新。合计包含所有已采样进程，不受网卡筛选影响，短时进程可能漏计。",12).textColor=NSColor.secondaryLabelColor;
 }
 @end
 
@@ -224,14 +283,15 @@ static void divider(NSView *v,int y){
 void setupUI(NSStatusItem *item){
  ui=[FlowUI new];
  ui.plot=[[FlowPlot alloc]initWithFrame:NSMakeRect(0,0,330,152)];
- [ui preferences];[ui traffic];
+ [ui preferences];[ui traffic];ui.speed=[FlowSpeed new];
  for(int i=0;i<2;i++){
  RateLabel *f=[RateLabel labelWithString:@""];[item.button addSubview:f];
  f.tag=100+i;f.alignment=NSTextAlignmentCenter;f.drawsBackground=NO;
  }
 }
 void showPanel(int tag){
- NSWindow *win=tag==9?ui.settings:ui.apps;
+ NSWindow *win=tag==9?ui.settings:tag==6?ui.speed.panel:ui.apps;
+ if(tag==6){ui.speed.down.textColor=ink(0);ui.speed.up.textColor=ink(1);}
  if(tag==9){
  [ui loginState];
  [ui syncDisplay];
@@ -262,15 +322,22 @@ void refreshUI(NSStatusItem *item,NSString *title,const double *data,int count,N
  NSMutableArray *points=[NSMutableArray array];
  for(int i=0;i<count;i++)[points addObject:@[@(data[2*i]),@(data[2*i+1])]];
  ui.plot.points=points;ui.plot.summary=title;ui.plot.needsDisplay=YES;
- NSMutableArray *entries=[NSMutableArray array];
- for(NSString *line in [rows componentsSeparatedByString:@"\n"]){
- NSArray *fields=[line componentsSeparatedByString:@"\t"];
- if(fields.count==5)[entries addObject:fields];
- }
- if(!entries.count)[entries addObject:@[rows.length?rows:@"等待活跃应用…",@"—",@"—",@"—",@"—"]];
- if(![ui.rows isEqual:entries]){ui.rows=entries;[ui.table reloadData];}
+ [ui loadRows:rows];
 }
 void checkUI(NSStatusItem *item){
+ NSString *old=ui.lastRows;
+ [ui loadRows:@"合计\t1.9 MB/s\t0\t1.9 MB\t0\t1900000\t0\t1900000\t0\nA\t900 KB/s\t0\t900 KB\t0\t900000\t0\t900000\t0\nB\t1 MB/s\t0\t1 MB\t0\t1000000\t0\t1000000\t0"];
+ for(int i=1;i<=3;i+=2){
+    NSSortDescriptor *sort=ui.table.tableColumns[i].sortDescriptorPrototype;
+    ui.table.sortDescriptors=@[sort];
+    NSCAssert([ui.rows[0][0] isEqual:@"B"],@"数值降序失败");
+    ui.table.sortDescriptors=@[sort.reversedSortDescriptor];
+    NSCAssert([ui.rows[0][0] isEqual:@"A"] && [ui.footer[3].stringValue isEqual:@"1.9 MB"],@"升序或合计错误");
+ }
+ [ui defaultOrder:nil];[ui loadRows:old];
+ [ui.speed.mode selectItemAtIndex:1];[ui.speed updateMode:nil];
+ ui.speed.address.stringValue=@"file:///invalid";[ui.speed run:nil];
+ NSCAssert(!ui.speed.task && [ui.speed.status.stringValue containsString:@"HTTP"],@"地址校验异常");
  NSCAssert([item.button viewWithTag:100] && [item.button viewWithTag:101],@"网速标签未加载");
  NSCAssert(ui.plot.points.count>=3 && ui.settings && ui.table.numberOfRows>0,@"视图未就绪");
  for(int i=0;i<2;i++){

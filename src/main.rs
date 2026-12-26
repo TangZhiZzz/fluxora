@@ -18,12 +18,7 @@ use objc2::{
     sel,
 };
 use objc2_foundation::NSString;
-use std::{
-    cell::RefCell,
-    process::Command,
-    sync::mpsc::{self, Receiver},
-    time::Instant,
-};
+use std::{cell::RefCell, process::Command, time::Instant};
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSRunLoopCommonModes: *const NSString;
@@ -37,8 +32,6 @@ struct Monitor {
     selected: String,
     total: [u64; 2],
     history: Vec<[f64; 2]>,
-    result: String,
-    job: Option<Receiver<String>>,
     bits: bool,
     apps: apps::Apps,
 }
@@ -59,40 +52,8 @@ fn speed(n: f64, bits: bool) -> String {
         format!("{}/s", net::amount(n))
     }
 }
-fn measure() -> String {
-    let Ok(out) = Command::new("/usr/bin/networkQuality")
-        .args(["-c"])
-        .output()
-    else {
-        return "无法启动测速".into();
-    };
-    if out.status.success() {
-        let s = String::from_utf8_lossy(&out.stdout);
-        let read = |key: &str| {
-            s.split_once(&format!("\"{key}\""))?
-                .1
-                .split_once(':')?
-                .1
-                .split([',', '}'])
-                .next()?
-                .trim()
-                .parse::<f64>()
-                .ok()
-        };
-        if let (Some(d), Some(u)) = (read("dl_throughput"), read("ul_throughput")) {
-            return format!("↓ {:.1}   ↑ {:.1} Mbps", d / 1e6, u / 1e6);
-        }
-    }
-    "测速失败，请检查网络".into()
-}
 impl Monitor {
     fn tick(&mut self) {
-        if let Some(rx) = &self.job
-            && let Ok(s) = rx.try_recv()
-        {
-            self.result = s;
-            self.job = None
-        }
         let flags = unsafe { options() };
         self.bits = flags & 1 != 0;
         if flags & 2 == 0 {
@@ -212,8 +173,7 @@ define_class!(
  add("应用流量…",10);
  add("清零统计",5);
  line(menu);
- if !s.result.is_empty(){add(&s.result,0);}
- add(if s.job.is_some(){"正在测速…"}else{"开始系统测速（消耗流量）"},if s.job.is_some(){0}else{6});
+ add("网络测速…",6);
  add("打开网络设置…",7);
  line(menu);
  add("流速设置…",9);
@@ -227,9 +187,8 @@ define_class!(
  match tag{
  2|3=>{let title:Retained<NSString>=msg_send![item,title];s.selected=if tag==2{String::new()}else{title.to_string()};s.reset();}
  4=>{toggleBits();s.bits = !s.bits;},
- 9|10=>showPanel(tag as i32),
+ 6|9|10=>showPanel(tag as i32),
  5=>{s.reset();s.apps=apps::Apps::default();},
- 6=>{let(tx,rx)=mpsc::channel();s.job=Some(rx);s.result.clear();std::thread::spawn(move||{let _=tx.send(measure());});}
  7=>{let _=Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Network-Settings.extension").status();}
  8=>{let app:Obj=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
  _=>{}
