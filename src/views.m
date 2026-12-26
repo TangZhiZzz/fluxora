@@ -3,6 +3,8 @@
 
 static NSUserDefaults *prefs(void){return NSUserDefaults.standardUserDefaults;}
 static NSColor *ink(int i){
+ NSArray *rgb=[prefs() arrayForKey:i?@"upColor":@"downColor"];
+ if(rgb.count==3)return [NSColor colorWithSRGBRed:[rgb[0] doubleValue] green:[rgb[1] doubleValue] blue:[rgb[2] doubleValue] alpha:1];
  return i ? NSColor.systemOrangeColor : NSColor.systemTealColor;
 }
 static NSTextField *label(NSView *parent,NSRect frame,NSString *text,CGFloat size){
@@ -44,7 +46,10 @@ static NSTextField *label(NSView *parent,NSRect frame,NSString *text,CGFloat siz
 @property NSArray *rows;
 @property NSTableView *table;
 @property NSTextField *hint;
-@property NSButton *login;
+@property NSSwitch *login,*stats;
+@property NSArray<NSSegmentedControl *> *segments;
+@property NSArray<NSColorWell *> *wells;
+@property NSArray<NSTextField *> *preview;
 @end
 static FlowUI *ui;
 static NSWindow *window(NSString *title,int w,int h){
@@ -55,31 +60,134 @@ static NSWindow *window(NSString *title,int w,int h){
 -(void)loginState{
  SMAppServiceStatus status=SMAppService.mainAppService.status;
  self.login.state=status==SMAppServiceStatusEnabled||status==SMAppServiceStatusRequiresApproval;
- self.hint.stringValue=status==SMAppServiceStatusRequiresApproval?@"请在系统设置 → 通用 → 登录项中允许流速。":@"建议先将流速移至「应用程序」文件夹。";
+ self.hint.stringValue=status==SMAppServiceStatusRequiresApproval?@"等待批准，请打开登录项允许「流速」。":
+ status==SMAppServiceStatusEnabled?@"登录后自动在菜单栏运行。":@"建议先将流速移至「应用程序」。";
+ self.hint.toolTip=self.hint.stringValue;
 }
--(void)change:(NSButton *)sender{
+-(void)syncDisplay{
+ BOOL single=[prefs() boolForKey:@"single"], bits=[prefs() boolForKey:@"bits"];
+ BOOL mono=[prefs() boolForKey:@"mono"], reverse=[prefs() boolForKey:@"reverse"];
+ NSArray *titles=bits?@[@"↓ 20.00 Mbps",@"↑ 3.36 Mbps"]:@[@"↓ 2.5 MB/s",@"↑ 420 KB/s"];
+ for(NSSegmentedControl *control in self.segments)
+    control.selectedSegment=[prefs() boolForKey:control.identifier];
+ for(int i=0;i<2;i++){
+    NSColorWell *well=self.wells[i];
+    well.enabled=!mono;
+    if(!well.active)well.color=ink(i);
+    NSTextField *f=self.preview[i];
+    int pos=reverse?1-i:i;
+    f.stringValue=titles[i];
+    f.textColor=mono?NSColor.labelColor:ink(i);
+    f.frame=single?NSMakeRect(142+pos*151,25,148,22):NSMakeRect(216,36-pos*23,148,22);
+ }
+ self.stats.state=![prefs() boolForKey:@"pauseApps"];
+}
+-(void)change:(NSControl *)sender{
  if(sender==self.login){
- NSError *error=nil;
- if(sender.state)[SMAppService.mainAppService registerAndReturnError:&error];
- else [SMAppService.mainAppService unregisterAndReturnError:&error];
- [self loginState];if(error)self.hint.stringValue=error.localizedDescription;
- }else [prefs() setBool:sender.state forKey:sender.identifier];
+    NSError *error=nil;
+    if(self.login.state)[SMAppService.mainAppService registerAndReturnError:&error];
+    else [SMAppService.mainAppService unregisterAndReturnError:&error];
+    [self loginState];
+    if(error){self.hint.stringValue=error.localizedDescription;self.hint.toolTip=error.localizedDescription;}
+ }else if(sender==self.stats){
+    if(!self.stats.state){
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=@"关闭应用流量统计？";
+        alert.informativeText=@"关闭后将清空本次应用统计。网卡累计流量不受影响。";
+        [alert addButtonWithTitle:@"取消"];
+        [alert addButtonWithTitle:@"关闭并清空"];
+        if([alert runModal]!=NSAlertSecondButtonReturn){self.stats.state=NSControlStateValueOn;return;}
+    }
+    [prefs() setBool:!self.stats.state forKey:@"pauseApps"];
+ }else if([sender isKindOfClass:NSColorWell.class]){
+    NSColor *c=[[(NSColorWell *)sender color] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if(c)[prefs() setObject:@[@(c.redComponent),@(c.greenComponent),@(c.blueComponent)] forKey:sender.identifier];
+ }else{
+    [prefs() setBool:((NSSegmentedControl *)sender).selectedSegment==1 forKey:sender.identifier];
+ }
+ [self syncDisplay];
+}
+-(void)resetDisplay:(id)sender{
+ for(NSColorWell *well in self.wells)[well deactivate];
+ for(NSString *key in @[@"single",@"reverse",@"mono",@"bits",@"downColor",@"upColor"])
+    [prefs() removeObjectForKey:key];
+ [self syncDisplay];
+}
+-(void)openLogin:(id)sender{[SMAppService openSystemSettingsLoginItems];}
+static NSView *card(NSView *v,int y,int height){
+ NSBox *box=[[NSBox alloc]initWithFrame:NSMakeRect(20,y,460,height)];
+ box.boxType=NSBoxCustom;box.titlePosition=NSNoTitle;box.cornerRadius=12;
+ box.borderWidth=1;box.borderColor=NSColor.separatorColor;
+ box.fillColor=NSColor.controlBackgroundColor;
+ box.contentViewMargins=NSZeroSize;[v addSubview:box];return box.contentView;
+}
+static void divider(NSView *v,int y){
+ NSBox *line=[[NSBox alloc]initWithFrame:NSMakeRect(16,y,426,1)];
+ line.boxType=NSBoxSeparator;[v addSubview:line];
+}
+-(NSSwitch *)toggle:(NSView *)v y:(int)y name:(NSString *)name{
+ NSSwitch *b=[[NSSwitch alloc]initWithFrame:NSMakeRect(401,y,42,26)];
+ b.target=self;b.action=@selector(change:);[b setAccessibilityLabel:name];[v addSubview:b];return b;
 }
 -(void)preferences{
- self.settings=window(@"流速设置",392,300);
+ self.settings=window(@"流速设置",500,566);
  NSView *v=self.settings.contentView;
- label(v,NSMakeRect(24,250,300,24),@"显示与启动",16);
- NSArray *keys=@[@"bits",@"single",@"mono",@"pauseApps",@"login"];
- NSArray *names=@[@"使用 Mbps 显示网速",@"上传和下载并排显示",@"使用系统文字颜色",@"暂停应用流量统计并清空记录",@"登录 Mac 时自动启动"];
- for(int i=0;i<5;i++){
- NSButton *b=[NSButton checkboxWithTitle:names[i] target:self action:@selector(change:)];
- b.identifier=keys[i];b.frame=NSMakeRect(24,217-i*36,345,24);b.state=[prefs() boolForKey:keys[i]];
- [v addSubview:b];if(i==4)self.login=b;
+ NSView *sample=card(v,476,72);
+ label(sample,NSMakeRect(17,36,120,20),@"菜单栏预览",14);
+ label(sample,NSMakeRect(17,15,120,17),@"示例网速",11).textColor=NSColor.secondaryLabelColor;
+ NSMutableArray *preview=[NSMutableArray array];
+ for(int i=0;i<2;i++){
+    NSTextField *f=label(sample,NSZeroRect,@"",16);
+    f.font=[NSFont monospacedDigitSystemFontOfSize:16 weight:NSFontWeightSemibold];
+    f.alignment=NSTextAlignmentCenter;[preview addObject:f];
  }
- self.hint=label(v,NSMakeRect(27,10,348,52),@"",12);
- self.hint.textColor=NSColor.secondaryLabelColor;self.hint.maximumNumberOfLines=3;self.hint.lineBreakMode=NSLineBreakByWordWrapping;
- [self loginState];
+ self.preview=preview;
+ label(v,NSMakeRect(24,440,160,21),@"显示",14);
+ NSButton *reset=[NSButton buttonWithTitle:@"恢复显示默认值" target:self action:@selector(resetDisplay:)];
+ reset.bordered=NO;reset.contentTintColor=NSColor.controlAccentColor;
+ reset.frame=NSMakeRect(353,439,126,24);[v addSubview:reset];
+ NSView *display=card(v,209,226);
+ NSArray *names=@[@"排列方式",@"显示顺序",@"速度单位",@"文字颜色"];
+ NSArray *keys=@[@"single",@"reverse",@"bits",@"mono"];
+ NSArray *choices=@[@[@"上下双行",@"左右并排"],@[@"下载优先",@"上传优先"],@[@"字节 / 秒",@"Mbps"],@[@"双色",@"系统文字色"]];
+ NSMutableArray *segments=[NSMutableArray array];
+ for(int i=0;i<4;i++){
+    int y=189-i*44;
+    label(display,NSMakeRect(17,y+2,130,21),names[i],13);
+    NSSegmentedControl *b=[NSSegmentedControl segmentedControlWithLabels:choices[i] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
+    b.frame=NSMakeRect(196,y,246,27);b.segmentDistribution=NSSegmentDistributionFillEqually;
+    b.identifier=keys[i];[b setAccessibilityLabel:names[i]];[display addSubview:b];[segments addObject:b];
+    divider(display,y-8);
+ }
+ self.segments=segments;
+ NSMutableArray *wells=[NSMutableArray array];
+ for(int i=0;i<2;i++){
+    int x=17+223*i;
+    NSString *name=i?@"↑  上传颜色":@"↓  下载颜色";
+    label(display,NSMakeRect(x,13,105,21),name,13);
+    NSColorWell *well=[[NSColorWell alloc]initWithFrame:NSMakeRect(x+142,11,58,27)];
+    well.colorWellStyle=NSColorWellStyleMinimal;well.identifier=i?@"upColor":@"downColor";
+    well.target=self;well.action=@selector(change:);[well setAccessibilityLabel:name];
+    [display addSubview:well];[wells addObject:well];
+ }
+ self.wells=wells;
+ label(v,NSMakeRect(24,173,200,21),@"统计与启动",14);
+ NSView *system=card(v,44,124);
+ label(system,NSMakeRect(17,91,240,21),@"按应用统计流量",13);
+ label(system,NSMakeRect(17,71,365,18),@"约每 3 秒采样一次，仅在本次运行期间保留。",12).textColor=NSColor.secondaryLabelColor;
+ self.stats=[self toggle:system y:79 name:@"按应用统计流量"];
+ divider(system,61);
+ label(system,NSMakeRect(17,30,250,21),@"登录 Mac 时自动启动",13);
+ self.login=[self toggle:system y:18 name:@"登录 Mac 时自动启动"];
+ self.hint=label(system,NSMakeRect(17,9,375,18),@"",12);
+ self.hint.textColor=NSColor.secondaryLabelColor;
+ NSButton *manage=[NSButton buttonWithTitle:@"管理登录项 ↗" target:self action:@selector(openLogin:)];
+ manage.bordered=NO;manage.frame=NSMakeRect(350,9,130,24);manage.contentTintColor=NSColor.controlAccentColor;[v addSubview:manage];
+ label(v,NSMakeRect(24,11,270,18),@"更改会自动保存",12).textColor=NSColor.secondaryLabelColor;
+ [self loginState];[self syncDisplay];
+ [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activated:) name:NSApplicationDidBecomeActiveNotification object:nil];
 }
+-(void)activated:(NSNotification *)note{if(self.settings.visible)[self loginState];}
 -(NSInteger)numberOfRowsInTableView:(NSTableView *)tableView{return self.rows.count;}
 -(NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row{
  NSInteger i=column.identifier.integerValue;
@@ -126,13 +234,13 @@ void showPanel(int tag){
  NSWindow *win=tag==9?ui.settings:ui.apps;
  if(tag==9){
  [ui loginState];
- for(NSView *v in win.contentView.subviews)if([v.identifier isEqual:@"bits"])[(NSButton*)v setState:[prefs() boolForKey:@"bits"]];
+ [ui syncDisplay];
  }
  [NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
 }
 void attachPlot(NSMenuItem *row){row.view=ui.plot;}
 int options(void){return [prefs() boolForKey:@"bits"]+2*[prefs() boolForKey:@"pauseApps"];}
-void toggleBits(void){[prefs() setBool:!(options()&1) forKey:@"bits"];}
+void toggleBits(void){[prefs() setBool:!(options()&1) forKey:@"bits"];[ui syncDisplay];}
 void refreshUI(NSStatusItem *item,NSString *title,const double *data,int count,NSString *rows){
  BOOL single=[prefs() boolForKey:@"single"];
  NSArray *parts=[title componentsSeparatedByString:@"\n"];
@@ -146,7 +254,8 @@ void refreshUI(NSStatusItem *item,NSString *title,const double *data,int count,N
  CGFloat size=single?12:MIN(10,h/2-1);
  while(size>8 && [f.stringValue sizeWithAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightBold]}].width>92)size-=0.5;
  f.font=[NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightBold];
- f.frame=single?NSMakeRect(i*w/2,(h-16)/2,w/2,16):NSMakeRect(0,(1-i)*h/2-1,w,h/2+2);
+ int pos=parts.count==2 && [prefs() boolForKey:@"reverse"]?1-i:i;
+ f.frame=single?NSMakeRect(pos*w/2,(h-16)/2,w/2,16):NSMakeRect(0,(1-pos)*h/2-1,w,h/2+2);
  }
  item.button.toolTip=[title stringByReplacingOccurrencesOfString:@"\n" withString:@"    "];
  [item.button setAccessibilityLabel:item.button.toolTip];
@@ -167,6 +276,35 @@ void checkUI(NSStatusItem *item){
  for(int i=0;i<2;i++){
  NSTextField *f=[item.button viewWithTag:100+i];
  NSCAssert(f.intrinsicContentSize.width<=f.frame.size.width && [f hitTest:NSMakePoint(1,1)]==nil,@"状态栏文字异常");
+ }
+ BOOL horizontal=[prefs() boolForKey:@"single"];
+ BOOL reversed=[prefs() boolForKey:@"reverse"];
+ for(int i=0;i<2;i++){
+    NSTextField *f=[item.button viewWithTag:100+i];
+    NSCAssert([ui.preview[i].stringValue containsString:@"Mbps"]==[prefs() boolForKey:@"bits"],@"预览单位不一致");
+    NSCAssert(ui.preview[i].intrinsicContentSize.width<=ui.preview[i].frame.size.width,@"预览截断");
+    if(f.stringValue.length && ui.plot.summary.length && [ui.plot.summary containsString:@"\n"]){
+        BOOL first=(i==0)!=reversed;
+        NSCAssert(first==(horizontal?f.frame.origin.x==0:f.frame.origin.y>0),@"网速顺序异常");
+    }
+ }
+ NSView *v=ui.settings.contentView;
+ if([NSProcessInfo.processInfo.arguments containsObject:@"--dark-preview"])
+    ui.settings.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+ [v layoutSubtreeIfNeeded];
+ NSBitmapImageRep *rep=[v bitmapImageRepForCachingDisplayInRect:v.bounds];
+ [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+ NSString *path=NSProcessInfo.processInfo.environment[@"FLOW_PREVIEW"];
+ if(path){
+    NSImage *preview=[[NSImage alloc]initWithSize:v.bounds.size];
+    [preview lockFocus];
+    [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        [NSColor.windowBackgroundColor setFill];NSRectFill(v.bounds);
+        [rep drawInRect:v.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
+    }];
+    [preview unlockFocus];
+    NSBitmapImageRep *snapshot=[NSBitmapImageRep imageRepWithData:preview.TIFFRepresentation];
+    [[snapshot representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
  }
  NSImage *canvas=[[NSImage alloc]initWithSize:ui.plot.bounds.size];[canvas lockFocus];[ui.plot drawRect:ui.plot.bounds];[canvas unlockFocus];
 }
