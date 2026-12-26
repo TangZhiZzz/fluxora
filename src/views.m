@@ -647,7 +647,7 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
         [ui updatePlot];
 }
 void checkUI(NSStatusItem *item) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < dashboard.pages.count; i++) {
         dashboard.tabs.selectedSegment = i;
         [dashboard select:nil];
         NSCAssert(dashboard.pages[i].window == dashboard.window && !dashboard.pages[i].hidden,

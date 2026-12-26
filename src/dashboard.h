@@ -156,10 +156,9 @@ static BOOL pageVisible(int page) {
     }
     if (page == 4)
         [tools details:nil];
-    if (page == 5) {
-        [ui loginState];
-        [ui syncDisplay];
-    }
+}
+- (void)preferences:(id)sender {
+    showPanelImpl(9);
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
     showPanelImpl(17);
@@ -178,12 +177,13 @@ static BOOL pageVisible(int page) {
         NSApp.delegate = self;
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                               handler:^NSEvent *(NSEvent *e) {
-                                                  if (e.window == self.window && !self.window.attachedSheet &&
+                                                  if ((e.window == self.window || e.window == ui.settings) &&
+                                                      !e.window.attachedSheet &&
                                                       (e.modifierFlags &
                                                        NSEventModifierFlagDeviceIndependentFlagsMask) ==
                                                           NSEventModifierFlagCommand) {
                                                       if ([e.charactersIgnoringModifiers isEqual:@"w"]) {
-                                                          [self.window performClose:nil];
+                                                          [e.window performClose:nil];
                                                           return nil;
                                                       }
                                                       if ([e.charactersIgnoringModifiers isEqual:@","]) {
@@ -196,15 +196,27 @@ static BOOL pageVisible(int page) {
     }
     NSView *root = self.window.contentView;
     self.tabs = [NSSegmentedControl
-        segmentedControlWithLabels:@[ @"总览", @"应用流量", @"历史记录", @"网络测速", @"网络工具", @"设置" ]
+        segmentedControlWithLabels:@[ @"总览", @"应用流量", @"历史记录", @"网络测速", @"网络工具" ]
                       trackingMode:NSSegmentSwitchTrackingSelectOne
                             target:self
                             action:@selector(select:)];
-    self.tabs.frame = NSMakeRect(105, 650, 672, 32);
+    self.tabs.frame = NSMakeRect(151, 650, 580, 32);
     self.tabs.segmentDistribution = NSSegmentDistributionFillEqually;
     [root addSubview:self.tabs];
+    NSButton *gear = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"gearshape"
+                                                         accessibilityDescription:@"设置"]
+                                        target:self
+                                        action:@selector(preferences:)];
+    gear.frame = NSMakeRect(819, 650, 38, 32);
+    gear.bordered = NO;
+    gear.toolTip = @"流速设置  ⌘,";
+    gear.contentTintColor = NSColor.labelColor;
+    gear.image = [gear.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration
+                                                              configurationWithPointSize:17
+                                                                                  weight:NSFontWeightMedium]];
+    [root addSubview:gear];
     NSMutableArray *pages = [NSMutableArray arrayWithObject:[self overview]];
-    for (NSWindow *host in @[ ui.apps, records.panel, ui.speed.panel, tools.panel, ui.settings ]) {
+    for (NSWindow *host in @[ ui.apps, records.panel, ui.speed.panel, tools.panel ]) {
         NSView *v = host.contentView;
         host.contentView = [NSView new];
         [pages addObject:v];
@@ -216,7 +228,7 @@ static BOOL pageVisible(int page) {
                                          floor((642 - page.frame.size.height) / 2))];
         [root addSubview:page];
     }
-    ui.apps = records.panel = ui.speed.panel = tools.panel = ui.settings = self.window;
+    ui.apps = records.panel = ui.speed.panel = tools.panel = self.window;
     self.tabs.selectedSegment = 0;
     [self select:nil];
     return self;
@@ -224,7 +236,14 @@ static BOOL pageVisible(int page) {
 @end
 void showPanel(int tag) { showPanelImpl(tag); }
 static void showPanelImpl(int tag) {
-    NSInteger page = tag == 10 ? 1 : tag == 6 ? 3 : tag == 12 || tag == 13 ? 4 : tag == 9 ? 5 : 0;
+    if (tag == 9) {
+        [ui loginState];
+        [ui syncDisplay];
+        [NSApp activateIgnoringOtherApps:YES];
+        [ui.settings makeKeyAndOrderFront:nil];
+        return;
+    }
+    NSInteger page = tag == 10 ? 1 : tag == 6 ? 3 : tag == 12 || tag == 13 ? 4 : 0;
     if (tag == 11 || tag == 14 || tag == 15 || tag == 16) {
         page = 2;
         [records.kind selectItemAtIndex:tag == 11 ? 0 : tag == 16 ? 1 : tag == 14 ? 2 : 3];

@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
         NSCAssert(ui.rows.count == 1, @"搜索失败");
         showPanelImpl(17);
         showPanelImpl(10);
-        NSCAssert(ui.rows.count == 1 && ui.apps == records.panel && ui.apps == ui.settings, @"页面状态异常");
+        NSCAssert(ui.rows.count == 1 && ui.apps == records.panel && ui.apps != ui.settings, @"页面状态异常");
         ui.search.stringValue = @"";
         [ui filterApps:nil];
         snap(ui.apps, @"dist/apps-v1.png");
@@ -110,7 +110,11 @@ int main(int argc, char **argv) {
         for (NSButton *entry in sidebar.buttons)
             [sidebar select:entry];
         [sidebar select:sidebar.buttons[1]];
+        NSInteger active = dashboard.tabs.selectedSegment;
         showPanelImpl(9);
+        NSCAssert(ui.settings.visible && dashboard.tabs.selectedSegment == active &&
+                      dashboard.pages.count == 5,
+                  @"设置不应改变主窗口页面");
         snap(ui.settings, @"dist/appearance-v1.png");
         [ui.settings orderOut:nil];
         NSCAssert([tools.info.stringValue containsString:@"IPv4"], @"本机详情异常");
