@@ -1,0 +1,31 @@
+name: macOS 构建检查
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: 检查与测试
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked -- -D warnings
+      - name: 核对安装位置、包内文件与校验值
+        run: |
+          ./package.sh
+          version=$(./version.sh)
+          cd dist
+          shasum -a 256 -c "Fluxora-$version-arm64.pkg.sha256"

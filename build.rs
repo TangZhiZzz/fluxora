@@ -21,6 +21,10 @@ fn main() {
                 "-o",
                 &obj
             ])
+            .arg(format!(
+                "-DFLUXORA_VERSION=\"{}\"",
+                env::var("CARGO_PKG_VERSION").unwrap()
+            ))
             .status()
             .unwrap()
             .success()

@@ -27,7 +27,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
@@ -47,7 +47,6 @@ jobs:
           test "$(uname -m)" = arm64
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[0].version')
           test "v$version" = "$TAG"
-          grep -Fq "#define FLUXORA_VERSION \"$version\"" src/settings.h
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: 检查和测试
         run: |
