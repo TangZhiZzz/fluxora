@@ -1,6 +1,6 @@
 # Fluxora · 流光 · 开发与验收
 
-以 [1.2.1](https://github.com/TangZhiZzz/fluxora/releases/tag/v1.2.1) 为基准，路线图功能合并交付。1.5.0 整合版已在主分支开发，尚未创建发布标签或 GitHub Release。勾选表示实现情况，实测范围单独记录。
+以 [1.2.1](https://github.com/TangZhiZzz/fluxora/releases/tag/v1.2.1) 为基准，路线图功能合并交付。1.5.0 整合版的安装包与校验文件见 [GitHub Release](https://github.com/TangZhiZzz/fluxora/releases/tag/v1.5.0)。勾选表示实现情况，实测范围单独记录。
 
 ## 当前进度
 
