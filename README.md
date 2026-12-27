@@ -6,7 +6,9 @@
 
 macOS 菜单栏网络监控工具。Rust 负责网卡采样、按进程统计和菜单逻辑，原生 AppKit 视图使用 Objective-C 编写。
 
-## 开发版 1.2.2
+## 整合版 1.5.0（尚未发布）
+
+应用流量详情可查看各进程的 PID 和实时上下行速率。网络诊断区分 DNS 失败、Ping 超时和系统断网。文件测速记录实际响应字节数，旧记录缺失时显示「—」。升级与回退限制见[更新记录](CHANGELOG.md)。
 
 在「历史记录」选择网卡日用量、小时用量或应用用量，可以查看两段时间的收发总量变化。默认情况下，今日、昨日和本周对比一周前的相同日期，本月对比上月相应日期，自定义范围对比紧邻的等长自然日。选择「全部」时不做对比。
 
@@ -108,10 +110,10 @@ cp target/Fluxora.iconset/icon_128x128.png assets/preview.png
 例如，发布下一个版本时，在对应提交上执行以下命令。
 
 ```sh
-git tag -a v1.2.2 -m '流光 1.2.2'
-git push origin v1.2.2
+git tag -a v1.5.0 -m '流光 1.5.0'
+git push origin v1.5.0
 ```
 
-若需要重试尚未发布的已有标签，在 [Actions](https://github.com/TangZhiZzz/fluxora/actions/workflows/release.yml) 选择 Run workflow，使用 main 并输入标签。也可以执行 `gh workflow run release.yml --ref main -f tag=v1.2.2`。已发布的版本不自动覆盖。勾选「仅验证构建与下载」或增加 `-f verify_only=true` 即可演练而不发布。
+若需要重试尚未发布的已有标签，在 [Actions](https://github.com/TangZhiZzz/fluxora/actions/workflows/release.yml) 选择 Run workflow，使用 main 并输入标签。也可以执行 `gh workflow run release.yml --ref main -f tag=v1.5.0`。已发布的版本不自动覆盖。勾选「仅验证构建与下载」或增加 `-f verify_only=true` 即可演练而不发布。
 
 构建任务在 macOS 上检查格式、单元测试、Clippy、版本、安装位置与应用临时签名。独立发布任务使用 GitHub 自动提供的 GITHUB_TOKEN，在核对标签提交和 SHA-256 后发布 PKG、ZIP 与 SHA256SUMS.txt。下载两个包及校验文件后，在同一目录运行 `shasum -a 256 -c SHA256SUMS.txt`。工作流不包含 Apple 开发者签名或公证，图形桌面与登录项仍需本机验证。

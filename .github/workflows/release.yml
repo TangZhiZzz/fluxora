@@ -65,6 +65,9 @@ jobs:
           test "v$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$TAG"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" "dist/$base.zip"
+          awk -v version="${TAG#v}" '$1=="##" {if (active) exit; active=($2==version); next} active {print}' CHANGELOG.md > dist/release-notes.md
+          grep -q '[^[:space:]]' dist/release-notes.md
+          printf '\n%s\n' '适用于 Apple Silicon，macOS 13 及以上。退出旧版后选择 PKG 安装，或解压 ZIP 并将 Fluxora 拖入应用程序。两者任选其一。安装包未经 Developer ID 签名和 Apple 公证，系统可能阻止打开。SHA256SUMS.txt 可用于校验下载文件。' >> dist/release-notes.md
           cd dist
           shasum -a 256 "$base.pkg" "$base.zip" > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
@@ -77,6 +80,7 @@ jobs:
             dist/*.pkg
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/release-notes.md
 
   publish:
     needs: build
@@ -104,5 +108,5 @@ jobs:
           fi
           gh release create "$TAG" --verify-tag --title "Fluxora · 流光 $TAG" \
             --generate-notes \
-            --notes '适用于 Apple Silicon，macOS 13 及以上。退出旧版后选择 PKG 安装，或解压 ZIP 并将 Fluxora 拖入应用程序。两者任选其一。安装包未经 Developer ID 签名和 Apple 公证，系统可能阻止打开。SHA256SUMS.txt 可用于校验下载文件。' \
+            --notes-file release-notes.md \
             "$base.pkg" "$base.zip" SHA256SUMS.txt
