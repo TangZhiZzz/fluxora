@@ -254,12 +254,35 @@ static void exportRows(NSWindow *window, NSArray *rows) {
                      }
                  }];
 }
+// 前一时段按本地自然日计算，跨夏令时也保持相同的日历天数。
+typedef NS_ENUM(NSInteger, ComparisonMode) {
+    CompareAuto, ComparePrevious, CompareWeek, CompareMonth, CompareOff
+};
+static NSArray<NSDate *> *comparisonDates(NSCalendar *cal, NSDate *first, NSDate *last, ComparisonMode mode) {
+    NSDate *a = [cal startOfDayForDate:first], *b = [cal startOfDayForDate:last];
+    if ([a compare:b] == NSOrderedDescending || mode == CompareOff)
+        return nil;
+    NSCalendarUnit unit = mode == CompareMonth ? NSCalendarUnitMonth : NSCalendarUnitDay;
+    NSInteger shift = mode == CompareMonth ? -1 : -7;
+    if (mode == ComparePrevious)
+        shift = -1 - [cal components:NSCalendarUnitDay fromDate:a toDate:b options:0].day;
+    NSDate *from = [cal dateByAddingUnit:unit value:shift toDate:a options:0];
+    NSDate *to = [cal dateByAddingUnit:unit value:shift toDate:b options:0];
+    return from && to ? @[ from, to ] : nil;
+}
+static NSString *usageChange(double current, double prior) {
+    double diff = current - prior;
+    if (diff == 0)
+        return @"持平";
+    NSString *delta = [NSString stringWithFormat:@"%@ %@", diff > 0 ? @"增加" : @"减少", amount(fabs(diff))];
+    return prior > 0 ? [delta stringByAppendingFormat:@"（%+.1f%%）", 100 * diff / prior] : delta;
+}
 @interface Records : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property NSWindow *panel;
-@property NSPopUpButton *range, *kind, *scope, *app, *order;
+@property NSPopUpButton *range, *kind, *scope, *app, *order, *comparison;
 @property NSArray *exportData;
 @property NSDatePicker *start, *end;
-@property NSTextField *summary;
+@property NSTextField *summary, *comparisonText;
 @property NSTableView *table;
 @property FluxoraPlot *plot;
 @property NSArray *rows, *headers;
@@ -294,6 +317,11 @@ static Records *records;
     self.order = popup(v, @[ @"平均速度优先", @"耗时最短优先", @"成功率优先" ], 12, 462, 165, self, @selector(refresh:));
     self.order.hidden = YES;
     self.summary = label(v, NSMakeRect(185, 460, 607, 30), @"", 14);
+    self.comparison = popup(v, @[ @"自动对比", @"前一时段", @"往前一周", @"往前一月", @"关闭对比" ],
+                            12, 427, 165, self, @selector(refresh:));
+    self.comparisonText = label(v, NSMakeRect(185, 428, 607, 24), @"", 13);
+    self.comparisonText.textColor = NSColor.secondaryLabelColor;
+    self.comparisonText.lineBreakMode = NSLineBreakByTruncatingTail;
     self.plot = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 302, 806, 152)];
     [v addSubview:self.plot];
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 18, 774, 276)];
@@ -358,7 +386,15 @@ static Records *records;
     self.scope.hidden = k != 0 && k != 4;
     self.app.hidden = k != 1;
     self.exportData = nil;
-    if (k < 2 || k == 4) {
+    BOOL usage = k < 2 || k == 4;
+    BOOL showComparison = usage && r != 5;
+    self.comparison.hidden = self.comparisonText.hidden = !showComparison;
+    self.comparisonText.stringValue = @"";
+    self.comparisonText.toolTip = nil;
+    CGFloat offset = showComparison ? 34 : 0;
+    [self.plot setFrameOrigin:NSMakePoint(0, 302 - offset)];
+    [self.table.enclosingScrollView setFrameSize:NSMakeSize(774, 276 - offset)];
+    if (usage) {
         BOOL apps = k == 1, hourly = k == 4;
         NSPopUpButton *filter = apps ? self.app : self.scope;
         NSString *old = filter.titleOfSelectedItem;
@@ -441,16 +477,27 @@ static Records *records;
         self.plot.caption = begin ? [NSString stringWithFormat:@"曲线 %@ 至 %@ · %ld 个%@无记录 · 表格及导出覆盖所选范围",
             begin, samples.firstObject[0], (long)missing, hourly ? @"小时" : @"日期"]
             : hourly ? @"旧版汇总不含小时明细" : @"所选范围没有样本";
-        if (r <= 3) {
-            NSCalendarUnit unit = r == 3 ? NSCalendarUnitMonth : NSCalendarUnitDay;
-            NSString *from = day([cal dateByAddingUnit:unit value:r == 3 ? -1 : -7 toDate:a options:0]);
-            NSString *to = day([cal dateByAddingUnit:unit value:r == 3 ? -1 : -7 toDate:b options:0]);
+        ComparisonMode mode = self.comparison.indexOfSelectedItem;
+        if (mode == CompareAuto)
+            mode = r == 4 ? ComparePrevious : r == 3 ? CompareMonth : CompareWeek;
+        NSArray *dates = showComparison ? comparisonDates(cal, a, b, mode) : nil;
+        if (dates && rows.count) {
+            NSString *from = day(dates[0]), *to = day(dates[1]);
             NSString *compare = [NSString stringWithFormat:
-                @"SELECT sum(down+up) FROM %@ AND day BETWEEN ? AND ?", source];
-            NSArray *prior = query(compare, @[ selected, selected, from, to ]);
-            NSString *last = prior.firstObject[0];
-            self.summary.stringValue = [self.summary.stringValue stringByAppendingFormat:@"    %@同日期 %@",
-                r == 3 ? @"上月" : @"上周", last.length ? amount(last.doubleValue) : @"无记录"];
+                @"SELECT sum(down),sum(up),count(DISTINCT day) FROM %@ AND day BETWEEN ? AND ?", source];
+            NSArray *prior = query(compare, @[ selected, selected, from, to ]).firstObject;
+            NSString *span = [from isEqual:to] ? from : [NSString stringWithFormat:@"%@ 至 %@", from, to];
+            NSString *period = mode == ComparePrevious ? @"前一时段" : mode == CompareWeek ? @"往前一周" : @"往前一月";
+            NSString *prefix = [NSString stringWithFormat:@"%@  %@  ·  ", period, span];
+            if ([prior[2] integerValue] > 0) {
+                double down = [prior[0] doubleValue], up = [prior[1] doubleValue];
+                self.comparisonText.stringValue = [prefix stringByAppendingFormat:@"%@  ·  %@",
+                    amount(down + up), usageChange(d + u, down + up)];
+                self.comparisonText.toolTip = [NSString stringWithFormat:@"%@\n对比期有记录 %@ 天，下载 %@，上传 %@。按已保存用量比较，今日可能尚未结束。",
+                    self.comparisonText.stringValue, prior[2], amount(down), amount(up)];
+            } else {
+                self.comparisonText.stringValue = [prefix stringByAppendingString:@"无记录"];
+            }
         }
     } else if (k == 5) {
         self.headers = @[ @"时间", @"探测状态", @"延迟 ms", @"丢包率 %", @"方式" ];

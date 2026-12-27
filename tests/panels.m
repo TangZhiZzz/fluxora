@@ -233,6 +233,63 @@ int main(int argc, char **argv) {
                   [sum[0][2] intValue] == 464 && [sum[1][1] intValue] == 100, @"旧库跨日升级错误");
         NSCAssert([query(@"SELECT down FROM daily WHERE name=''", @[]).firstObject[0] intValue] == 123,
                   @"旧版历史被覆盖");
+        query(@"INSERT INTO hourly VALUES('2024-03-01',1,'en0',15,15)", @[]);
+        query(@"INSERT INTO hourly VALUES('2024-02-23',0,'en0',0,0)", @[]);
+        [records.kind selectItemAtIndex:0];
+        [records.range selectItemAtIndex:4];
+        records.start.dateValue = records.end.dateValue = march;
+        [records refresh:nil];
+        [records.scope selectItemWithTitle:@"en0"];
+        [records refresh:nil];
+        NSCAssert([records.comparisonText.stringValue containsString:@"2024-02-29"] &&
+                  [records.comparisonText.stringValue containsString:@"+100.0%"] &&
+                  [records.exportData[1][3] isEqual:@"30"], @"对比范围或网卡过滤错误");
+        [records.comparison selectItemAtIndex:CompareWeek];
+        [records refresh:nil];
+        NSCAssert([records.comparisonText.stringValue containsString:@"增加 30 B"] &&
+                  ![records.comparisonText.stringValue containsString:@"%"], @"零用量不能作分母");
+        [records.comparison selectItemAtIndex:CompareMonth];
+        [records refresh:nil];
+        NSCAssert([records.comparisonText.stringValue containsString:@"无记录"], @"缺失数据误作零值");
+        records.start.dateValue = records.end.dateValue = [cal dateByAddingUnit:NSCalendarUnitDay value:30 toDate:march options:0];
+        query(@"INSERT INTO hourly VALUES('2024-03-31',0,'en0',5,5)", @[]);
+        [records refresh:nil];
+        NSCAssert([records.comparisonText.stringValue containsString:@"2024-02-29"] &&
+                  [records.comparisonText.stringValue containsString:@"减少 5 B"], @"闰年月底对比错误");
+        dashboard.tabs.selectedSegment = 2;
+        [dashboard select:nil];
+        NSCAssert(!records.comparison.isHiddenOrHasHiddenAncestor, @"历史对比控件不可见");
+        snap(records.panel, @"dist/comparison.png");
+        [records.comparison selectItemAtIndex:CompareOff];
+        [records refresh:nil];
+        NSCAssert(!records.comparisonText.stringValue.length && records.rows.count == 1, @"关闭对比异常");
+        [records.comparison selectItemAtIndex:ComparePrevious];
+        records.end.dateValue = march;
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 0 && !records.comparisonText.stringValue.length &&
+                  [records.summary.stringValue containsString:@"起始日期"], @"日期反向后结果未清空");
+        [records.kind selectItemAtIndex:1];
+        records.start.dateValue = march;
+        query(@"INSERT INTO daily VALUES('2024-03-01','示例',123,456)", @[]);
+        query(@"INSERT INTO daily VALUES('2024-03-01','其他',999,999)", @[]);
+        [records refresh:nil];
+        [records.app selectItemWithTitle:@"示例"];
+        [records refresh:nil];
+        NSCAssert([records.comparisonText.stringValue containsString:@"持平"] &&
+                  [records.exportData[1][3] isEqual:@"579"], @"应用对比未沿用筛选");
+        [records.range selectItemAtIndex:5];
+        [records refresh:nil];
+        NSCAssert(records.comparison.hidden && records.comparisonText.hidden, @"全部范围应隐藏对比");
+        for (NSString *zone in @[ @"Asia/Shanghai", @"America/Los_Angeles", @"Europe/Berlin" ]) {
+            NSCalendar *local = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+            local.timeZone = [NSTimeZone timeZoneWithName:zone];
+            NSDate *first = [local dateWithEra:1 year:2024 month:3 day:10 hour:20 minute:0 second:0 nanosecond:0];
+            NSDate *last = [local dateWithEra:1 year:2024 month:3 day:11 hour:1 minute:0 second:0 nanosecond:0];
+            NSArray *previous = comparisonDates(local, first, last, ComparePrevious);
+            NSCAssert([local component:NSCalendarUnitDay fromDate:previous[0]] == 8 &&
+                      [local component:NSCalendarUnitDay fromDate:previous[1]] == 9, @"自然日计算错误");
+        }
+        NSCAssert(!dbError, @"历史对比 SQL 错误");
         sqlite3_close(db);
         db = NULL;
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
