@@ -81,6 +81,10 @@ static void startRecords(void) {
     query(@"CREATE TABLE IF NOT EXISTS daily(day TEXT, name TEXT, down INTEGER, up INTEGER, PRIMARY "
           @"KEY(day,name))",
           @[]);
+    query(@"CREATE TABLE IF NOT EXISTS hourly(day TEXT, hour INTEGER, scope TEXT, down INTEGER, up INTEGER, "
+          @"PRIMARY KEY(day,hour,scope))", @[]);
+    query(@"CREATE TEMP VIEW usage AS SELECT day,hour,scope,down,up FROM hourly UNION ALL "
+          @"SELECT day,-1,'旧版汇总',down,up FROM daily WHERE name=''", @[]);
     query(@"CREATE TABLE IF NOT EXISTS events(at TEXT, type TEXT, node TEXT, down REAL, up REAL)", @[]);
 }
 static void saveDelta(NSString *date, NSString *name, uint64_t d, uint64_t u) {
@@ -94,7 +98,20 @@ static void event(NSString *type, NSString *node, double down, double up) {
         query(@"INSERT INTO events VALUES(datetime('now','localtime'),?,?,?,?)",
               @[ type, node ?: @"", @(down), @(up) ]);
 }
-void recordNetwork(uint64_t d, uint64_t u) { saveDelta(day(NSDate.date), @"", d, u); }
+static void saveNetwork(NSDate *date, NSString *scope, uint64_t d, uint64_t u) {
+    if ([prefs() boolForKey:@"private"])
+        return;
+    NSInteger hour = [NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:date];
+    // 零字节也标记已采样小时，同一小时内不反复改写空闲记录。
+    NSString *sql = (d || u)
+        ? @"INSERT INTO hourly VALUES(?,?,?,?,?) ON CONFLICT(day,hour,scope) DO UPDATE SET "
+          @"down=down+excluded.down,up=up+excluded.up"
+        : @"INSERT OR IGNORE INTO hourly VALUES(?,?,?,?,?)";
+    query(sql, @[ day(date), @(hour), scope.length ? scope : @"自动汇总", @(d), @(u) ]);
+}
+void recordNetwork(uint64_t d, uint64_t u, NSString *scope) {
+    saveNetwork(NSDate.date, scope, d, u);
+}
 static void warnUser(NSString *text) {
     if (checking)
         return;
@@ -196,7 +213,8 @@ static void exportRows(NSWindow *window, NSArray *rows) {
 }
 @interface Records : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property NSWindow *panel;
-@property NSPopUpButton *range, *kind;
+@property NSPopUpButton *range, *kind, *scope, *app;
+@property NSArray *exportData;
 @property NSDatePicker *start, *end;
 @property NSTextField *summary;
 @property NSTableView *table;
@@ -219,7 +237,7 @@ static Records *records;
         return nil;
     self.panel = window(@"流光 · 历史记录", 806, 550);
     NSView *v = self.panel.contentView;
-    self.kind = popup(v, @[ @"网卡日用量", @"应用用量", @"测速记录", @"断网记录" ], 12, 503, 140, self,
+    self.kind = popup(v, @[ @"网卡日用量", @"应用用量", @"测速记录", @"断网记录", @"网卡小时用量" ], 12, 503, 140, self,
                       @selector(refresh:));
     self.range = popup(v, @[ @"今日", @"昨日", @"本周", @"本月", @"自定义", @"全部" ], 155, 503, 102, self,
                        @selector(refresh:));
@@ -227,7 +245,10 @@ static Records *records;
     self.end = [self dateField:409];
     button(v, @"刷新", 617, 502, 70, self, @selector(refresh:));
     button(v, @"导出 CSV", 685, 502, 108, self, @selector(export:));
-    self.summary = label(v, NSMakeRect(20, 460, 770, 30), @"", 16);
+    self.scope = popup(v, @[ @"全部范围" ], 12, 462, 165, self, @selector(refresh:));
+    self.app = popup(v, @[ @"所有应用" ], 12, 462, 165, self, @selector(refresh:));
+    self.app.hidden = YES;
+    self.summary = label(v, NSMakeRect(185, 460, 607, 30), @"", 14);
     self.plot = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 302, 806, 152)];
     [v addSubview:self.plot];
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 18, 774, 276)];
@@ -256,7 +277,7 @@ static Records *records;
     return f;
 }
 - (void)export:(id)sender {
-    exportRows(self.panel, [@[ self.headers ] arrayByAddingObjectsFromArray:self.rows]);
+    exportRows(self.panel, self.exportData ?: [@[ self.headers ] arrayByAddingObjectsFromArray:self.rows]);
 }
 - (void)refresh:(id)sender {
     NSInteger k = self.kind.indexOfSelectedItem, r = self.range.indexOfSelectedItem;
@@ -286,15 +307,47 @@ static Records *records;
         self.end.dateValue = b;
     }
     NSString *left = day(a), *right = day(b);
-    NSArray *bounds = @[ left, right ];
+
     NSMutableArray *data = [NSMutableArray array], *points = [NSMutableArray array];
-    if (k < 2) {
-        self.headers = @[ k ? @"应用 / 进程" : @"日期", @"下载", @"上传", @"总计", @"占比" ];
-        NSString *sql =
-            k ? @"SELECT name,sum(down),sum(up) FROM daily WHERE name<>'' AND day BETWEEN ? AND ? GROUP BY "
-                @"name ORDER BY sum(down+up) DESC"
-              : @"SELECT day,down,up FROM daily WHERE name='' AND day BETWEEN ? AND ? ORDER BY day DESC";
-        NSArray *rows = query(sql, bounds);
+    self.scope.hidden = k != 0 && k != 4;
+    self.app.hidden = k != 1;
+    self.exportData = nil;
+    if (k < 2 || k == 4) {
+        BOOL apps = k == 1, hourly = k == 4;
+        NSPopUpButton *filter = apps ? self.app : self.scope;
+        NSString *old = filter.titleOfSelectedItem;
+        NSMutableArray *choices = [NSMutableArray arrayWithObject:apps ? @"所有应用" : @"全部范围"];
+        NSString *list = apps ? @"SELECT DISTINCT name FROM daily WHERE name<>'' ORDER BY name"
+                              : @"SELECT DISTINCT scope FROM usage ORDER BY scope";
+        for (NSArray *row in query(list, @[]))
+            if (!hourly || ![row[0] isEqual:@"旧版汇总"])
+                [choices addObject:row[0]];
+        if (![filter.itemTitles isEqual:choices]) {
+            [filter removeAllItems];
+            [filter addItemsWithTitles:choices];
+            if ([choices containsObject:old])
+                [filter selectItemWithTitle:old];
+        }
+        NSString *selected = filter.indexOfSelectedItem > 0 ? filter.titleOfSelectedItem : @"";
+        NSString *source = apps ? @"daily WHERE name<>'' AND (?='' OR name=?)"
+                          : hourly ? @"usage WHERE hour>=0 AND (?='' OR scope=?)"
+                                   : @"usage WHERE (?='' OR scope=?)";
+        NSString *bucket = hourly ? @"day||printf(' %02d:00',hour)" : @"day";
+        NSString *column = apps && !selected.length ? @"name" : bucket;
+        NSString *ordering = apps && !selected.length ? @"sum(down+up) DESC,name" : @"1 DESC";
+        NSString *sql = [NSString stringWithFormat:
+            @"SELECT %@,sum(down),sum(up) FROM %@ AND day BETWEEN ? AND ? GROUP BY 1 ORDER BY %@",
+            column, source, ordering];
+        NSArray *args = @[ selected, selected, left, right ];
+        NSArray *rows = query(sql, args);
+        self.headers = @[ apps && !selected.length ? @"应用 / 进程" : hourly ? @"小时" : @"日期",
+                          @"下载", @"上传", @"总计", @"占比" ];
+        NSMutableArray *raw = [NSMutableArray arrayWithObject:@[
+            self.headers[0], @"下载（字节）", @"上传（字节）", @"总计（字节）", @"统计范围" ]];
+        for (NSArray *row in rows)
+            [raw addObject:@[ row[0], row[1], row[2],
+                @([row[1] longLongValue] + [row[2] longLongValue]).stringValue, filter.titleOfSelectedItem ]];
+        self.exportData = raw;
         double d = 0, u = 0;
         for (NSArray *row in rows) {
             d += [row[1] doubleValue];
@@ -309,12 +362,27 @@ static Records *records;
         }
         self.summary.stringValue =
             [NSString stringWithFormat:@"总计 %@     ↓ %@     ↑ %@", amount(d + u), amount(d), amount(u)];
-        for (NSArray *row in query(@"SELECT day,sum(down),sum(up) FROM daily WHERE (name='')=? AND day "
-                                   @"BETWEEN ? AND ? GROUP BY day ORDER BY day DESC LIMIT 60",
-                                   @[ @(k == 0), left, right ])
-                 .reverseObjectEnumerator)
+        NSString *trend = [NSString stringWithFormat:
+            @"SELECT %@,sum(down),sum(up) FROM %@ AND day BETWEEN ? AND ? GROUP BY 1 ORDER BY 1 DESC LIMIT 60",
+            bucket, source];
+        NSArray *samples = query(trend, args);
+        for (NSArray *row in samples.reverseObjectEnumerator)
             [points addObject:@[ row[1], row[2] ]];
-        self.plot.summary = @"↓ 每日下载\n↑ 每日上传";
+        self.plot.summary = hourly ? @"↓ 每小时下载\n↑ 每小时上传" : @"↓ 每日下载\n↑ 每日上传";
+        self.plot.caption = samples.count ? [NSString stringWithFormat:@"%@ 至 %@ · 最近 %lu 个有记录的%@，无记录时段略过",
+            samples.lastObject[0], samples.firstObject[0], (unsigned long)samples.count, hourly ? @"小时" : @"日期"]
+            : hourly ? @"旧版汇总不含小时明细" : @"所选范围没有样本";
+        if (r <= 3) {
+            NSCalendarUnit unit = r == 3 ? NSCalendarUnitMonth : NSCalendarUnitDay;
+            NSString *from = day([cal dateByAddingUnit:unit value:r == 3 ? -1 : -7 toDate:a options:0]);
+            NSString *to = day([cal dateByAddingUnit:unit value:r == 3 ? -1 : -7 toDate:b options:0]);
+            NSString *compare = [NSString stringWithFormat:
+                @"SELECT sum(down+up) FROM %@ AND day BETWEEN ? AND ?", source];
+            NSArray *prior = query(compare, @[ selected, selected, from, to ]);
+            NSString *last = prior.firstObject[0];
+            self.summary.stringValue = [self.summary.stringValue stringByAppendingFormat:@"    %@同日期 %@",
+                r == 3 ? @"上月" : @"上周", last.length ? amount(last.doubleValue) : @"无记录"];
+        }
     } else {
         self.headers = k == 3 ? @[ @"时间", @"网络状态", @"", @"", @"类型" ]
                               : @[ @"时间", @"节点", @"下载 Mbps", @"上传 Mbps", @"方式" ];
@@ -339,7 +407,8 @@ static Records *records;
         self.summary.stringValue = @"起始日期不能晚于结束日期";
     if (dbError)
         self.summary.stringValue = dbError;
-    self.plot.caption = k == 3 ? @"网络路径变化见下表" : @"所选范围内最近 60 个有效样本";
+    if (k == 2 || k == 3)
+        self.plot.caption = k == 3 ? @"网络路径变化见下表" : @"所选范围内最近 60 个有效样本";
     self.plot.points = points;
     self.plot.needsDisplay = YES;
     self.rows = data;

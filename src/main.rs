@@ -54,7 +54,7 @@ unsafe extern "C" {
         up: u64,
     );
     fn clearSamples();
-    fn recordNetwork(d: u64, u: u64);
+    fn recordNetwork(d: u64, u: u64, scope: &NSString);
     fn recordApps(rows: &NSString, seconds: f64);
     fn checkUI(item: Obj);
 }
@@ -103,7 +103,7 @@ impl Monitor {
                 .map_or(0., |d| d.as_secs_f64());
             let (diff, rates) = net::sample(&self.prev, &map, &self.selected, dt);
             unsafe {
-                recordNetwork(diff[0], diff[1]);
+                recordNetwork(diff[0], diff[1], &NSString::from_str(&self.selected));
             }
             self.prev = map;
             for (total, d) in self.total.iter_mut().zip(diff) {

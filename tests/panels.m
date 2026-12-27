@@ -31,8 +31,8 @@ int main(int argc, char **argv) {
         NSCAssert(newer(@"v9.0.0") && !newer(@"v0.9.9"), @"更新版本比较异常");
         NSCAssert(validHost(@"localhost") && !validHost(@"-f") && !validHost(@"a b"), @"主机名校验异常");
         NSCAssert(pingTime(@"64 bytes ttl=1 time=2.33 ms") == 2.33, @"延迟解析失败");
-        recordNetwork(1000, 2000);
-        recordNetwork(3000, 4000);
+        recordNetwork(1000, 2000, @"");
+        recordNetwork(3000, 4000, @"en0");
         saveDelta(day([NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitDay
                                                              value:-1
                                                             toDate:NSDate.date
@@ -78,7 +78,8 @@ int main(int argc, char **argv) {
         [ui updatePlot];
         ui.search.stringValue = @"示例 B";
         [ui filterApps:nil];
-        NSCAssert(ui.rows.count == 1, @"搜索失败");
+        NSCAssert(ui.rows.count == 1 && [ui.subtotal.stringValue containsString:@"1 项"] &&
+                  ui.table.selectedRow == 0, @"搜索小计或选中行错误");
         showPanelImpl(17);
         showPanelImpl(10);
         NSCAssert(ui.rows.count == 1 && ui.apps == records.panel && ui.apps != ui.settings, @"页面状态异常");
@@ -90,6 +91,13 @@ int main(int argc, char **argv) {
         NSCAssert(records.rows.count == 1 && records.plot.points.count == 1 &&
                       [records.plot.points[0][0] intValue] == 4000,
                   @"今日流量错误");
+        [records.scope selectItemWithTitle:@"en0"];
+        [records.kind selectItemAtIndex:4];
+        [records refresh:nil];
+        NSCAssert([records.exportData[1][1] isEqual:@"3000"] && [records.plot.points[0][1] intValue] == 4000,
+                  @"网卡小时明细和导出不一致");
+        [records.scope selectItemAtIndex:0];
+        [records.kind selectItemAtIndex:0];
         [records.range selectItemAtIndex:1];
         [records refresh:nil];
         NSCAssert([records.plot.points[0][0] intValue] == 9, @"昨日错误");
@@ -151,7 +159,7 @@ int main(int argc, char **argv) {
         sqlite3_close(copy);
         sqlite3_close(db);
         NSCAssert(sqlite3_open(path.fileSystemRepresentation, &db) == SQLITE_OK, @"无法重开");
-        NSArray *saved = query(@"SELECT sum(down) FROM daily WHERE name=''", @[]);
+        NSArray *saved = query(@"SELECT (SELECT sum(down) FROM daily WHERE name='') + (SELECT sum(down) FROM hourly)", @[]);
         NSCAssert([saved[0][0] intValue] == 4009, @"重开历史不一致");
         sqlite3_close(db);
         db = NULL;
