@@ -52,23 +52,31 @@ pub fn snapshot() -> io::Result<Map> {
     }
     Ok(map)
 }
-pub fn delta(prev: &Map, now: &Map, selected: &str) -> [u64; 2] {
-    let mut sum = [0; 2];
-    for (name, v) in now {
-        if !(if selected.is_empty() {
-            name.starts_with("en")
-        } else {
-            name == selected
-        }) {
-            continue;
+pub fn changes<'a>(
+    prev: &'a Map,
+    now: &'a Map,
+    selected: &'a str,
+) -> impl Iterator<Item = (&'a str, [u64; 2])> {
+    now.iter().filter_map(move |(name, v)| {
+        if !included(name, selected) {
+            return None;
         }
-        if let Some(old) = prev.get(name) {
-            for i in 0..2 {
-                sum[i] += v[i].saturating_sub(old[i]);
-            }
-        }
+        let old = prev.get(name)?;
+        Some((
+            name.as_str(),
+            [v[0].saturating_sub(old[0]), v[1].saturating_sub(old[1])],
+        ))
+    })
+}
+fn included(name: &str, selected: &str) -> bool {
+    if selected.is_empty() {
+        name.starts_with("en")
+    } else {
+        name == selected
     }
-    sum
+}
+pub fn delta(prev: &Map, now: &Map, selected: &str) -> [u64; 2] {
+    changes(prev, now, selected).fold([0, 0], |[d, u], (_, v)| [d + v[0], u + v[1]])
 }
 pub fn amount(mut n: f64) -> String {
     for u in ["B", "KB", "MB", "GB", "TB", "PB"] {
@@ -104,17 +112,11 @@ fn units() {
 // 计数器异常或网卡集合变化时仍保留能核对的增量，不据此推算瞬时速率。
 pub fn sample(prev: &Map, now: &Map, selected: &str, seconds: f64) -> ([u64; 2], Option<[f64; 2]>) {
     let diff = delta(prev, now, selected);
-    let included = |name: &&String| {
-        if selected.is_empty() {
-            name.starts_with("en")
-        } else {
-            name.as_str() == selected
-        }
-    };
-    let mut keys = now.keys().filter(included).peekable();
+    let matches = |name: &&String| included(name, selected);
+    let mut keys = now.keys().filter(matches).peekable();
     let valid = (0.25..=3.).contains(&seconds)
         && keys.peek().is_some()
-        && keys.clone().eq(prev.keys().filter(included))
+        && keys.clone().eq(prev.keys().filter(matches))
         && keys.all(|k| now[k][0] >= prev[k][0] && now[k][1] >= prev[k][1]);
     (diff, valid.then(|| diff.map(|n| n as f64 / seconds)))
 }
@@ -134,4 +136,23 @@ fn gaps_and_recovery() {
     assert_eq!(sample(&a, &b, "en0", 1.).1, Some([10., 10.]));
     assert_eq!(sample(&b, &a, "en1", 1.), ([0, 0], None));
     assert_eq!(sample(&Map::new(), &a, "", 1.), ([0, 0], None));
+}
+
+#[test]
+fn auto_breakdown_matches_total() {
+    let a = Map::from([
+        ("en0".into(), [1, 2]),
+        ("en1".into(), [10, 20]),
+        ("utun0".into(), [1, 1]),
+    ]);
+    let b = Map::from([
+        ("en0".into(), [2, 4]),
+        ("en1".into(), [12, 23]),
+        ("utun0".into(), [101, 201]),
+    ]);
+    assert_eq!(
+        changes(&a, &b, "").collect::<Vec<_>>(),
+        vec![("en0", [1, 2]), ("en1", [2, 3])]
+    );
+    assert_eq!(delta(&a, &b, ""), [3, 5]);
 }

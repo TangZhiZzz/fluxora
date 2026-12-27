@@ -31,8 +31,8 @@ int main(int argc, char **argv) {
         NSCAssert(newer(@"v9.0.0") && !newer(@"v0.9.9"), @"更新版本比较异常");
         NSCAssert(validHost(@"localhost") && !validHost(@"-f") && !validHost(@"a b"), @"主机名校验异常");
         NSCAssert(pingTime(@"64 bytes ttl=1 time=2.33 ms") == 2.33, @"延迟解析失败");
-        recordNetwork(1000, 2000, @"");
-        recordNetwork(3000, 4000, @"en0");
+        recordNetwork(@"en0\t300\t400\nen1\t700\t1600", true);
+        recordNetwork(@"en0\t3000\t4000", false);
         saveDelta(day([NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitDay
                                                              value:-1
                                                             toDate:NSDate.date
@@ -91,6 +91,12 @@ int main(int argc, char **argv) {
         NSCAssert(records.rows.count == 1 && records.plot.points.count == 1 &&
                       [records.plot.points[0][0] intValue] == 4000,
                   @"今日流量错误");
+        [records.scope selectItemWithTitle:@"自动汇总"];
+        [records refresh:nil];
+        NSCAssert([records.exportData[1][1] isEqual:@"1000"], @"自动汇总重复");
+        [records.scope selectItemWithTitle:@"自动 · en1"];
+        [records refresh:nil];
+        NSCAssert([records.exportData[1][1] isEqual:@"700"], @"自动模式网卡明细错误");
         [records.scope selectItemWithTitle:@"en0"];
         [records.kind selectItemAtIndex:4];
         [records refresh:nil];

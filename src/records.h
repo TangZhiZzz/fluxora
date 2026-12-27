@@ -124,8 +124,22 @@ static void saveNetwork(NSDate *date, NSString *scope, uint64_t d, uint64_t u) {
         : @"INSERT OR IGNORE INTO hourly VALUES(?,?,?,?,?)";
     query(sql, @[ day(date), @(hour), scope.length ? scope : @"自动汇总", @(d), @(u) ]);
 }
-void recordNetwork(uint64_t d, uint64_t u, NSString *scope) {
-    saveNetwork(NSDate.date, scope, d, u);
+void recordNetwork(NSString *rows, bool automatic) {
+    if (!db || !rows.length || [prefs() boolForKey:@"private"])
+        return;
+    NSDate *date = NSDate.date;
+    if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) {
+        dbError = @(sqlite3_errmsg(db));
+        return;
+    }
+    for (NSString *line in [rows componentsSeparatedByString:@"\n"]) {
+        NSArray *fields = [line componentsSeparatedByString:@"\t"];
+        if (fields.count != 3)
+            continue;
+        NSString *scope = automatic ? [@"自动 · " stringByAppendingString:fields[0]] : fields[0];
+        saveNetwork(date, scope, [fields[1] longLongValue], [fields[2] longLongValue]);
+    }
+    query(dbError ? @"ROLLBACK" : @"COMMIT", @[]);
 }
 static BOOL quietNow(void);
 static void warnUser(NSString *text) {
@@ -353,6 +367,11 @@ static Records *records;
         for (NSArray *row in query(list, @[]))
             if (!hourly || ![row[0] isEqual:@"旧版汇总"])
                 [choices addObject:row[0]];
+        if (!apps && ![choices containsObject:@"自动汇总"] &&
+            [choices indexOfObjectPassingTest:^BOOL(NSString *name, NSUInteger i, BOOL *stop) {
+                return [name hasPrefix:@"自动 · "];
+            }] != NSNotFound)
+            [choices insertObject:@"自动汇总" atIndex:1];
         if (![filter.itemTitles isEqual:choices]) {
             [filter removeAllItems];
             [filter addItemsWithTitles:choices];
@@ -361,8 +380,8 @@ static Records *records;
         }
         NSString *selected = filter.indexOfSelectedItem > 0 ? filter.titleOfSelectedItem : @"";
         NSString *source = apps ? @"daily WHERE name<>'' AND (?='' OR name=?)"
-                          : hourly ? @"usage WHERE hour>=0 AND (?='' OR scope=?)"
-                                   : @"usage WHERE (?='' OR scope=?)";
+                          : hourly ? @"usage WHERE hour>=0 AND (?1='' OR scope=?2 OR (?2='自动汇总' AND scope GLOB '自动 · *'))"
+                                   : @"usage WHERE (?1='' OR scope=?2 OR (?2='自动汇总' AND scope GLOB '自动 · *'))";
         NSString *bucket = hourly ? @"day||printf(' %02d:00',hour)" : @"day";
         NSString *column = apps && !selected.length ? @"name" : bucket;
         NSString *ordering = apps && !selected.length ? @"sum(down+up) DESC,name" : @"1 DESC";
