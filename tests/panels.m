@@ -80,6 +80,9 @@ int main(int argc, char **argv) {
         [ui filterApps:nil];
         NSCAssert(ui.rows.count == 1 && [ui.subtotal.stringValue containsString:@"1 项"] &&
                   ui.table.selectedRow == 0, @"搜索小计或选中行错误");
+        NSArray *exported = [ui exportApps];
+        NSCAssert(exported.count == 2 && [exported[1][5] longLongValue] == 1000000 &&
+                  [ui.subtotal.stringValue containsString:@"1.00 MB"], @"筛选导出与小计不符");
         showPanelImpl(17);
         showPanelImpl(10);
         NSCAssert(ui.rows.count == 1 && ui.apps == records.panel && ui.apps != ui.settings, @"页面状态异常");
@@ -141,6 +144,7 @@ int main(int argc, char **argv) {
         NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:12];
         while ((s.task || !tools.run.enabled || tools.reading) && limit.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        NSCAssert(s.batchBytes == 2000000, @"下载响应字节不符");
         NSCAssert(s.successCount == 2, @"多节点失败");
         NSCAssert([tools.output.string containsString:@"time="], @"本机 Ping 异常");
         for (NSButton *entry in sidebar.buttons)
@@ -174,7 +178,14 @@ int main(int argc, char **argv) {
         [records refresh:nil];
         NSCAssert([records.rows[0][4] isEqual:@"超时"] && [records.rows[2][4] isEqual:@"HTTP 302"],
                   @"失败原因错误");
+        NSCAssert([records.exportData[2][5] longLongValue] == 1000000, @"测速导出字节丢失");
+        NSCAssert([probeStatus(@"unknown host", -1) isEqual:@"解析失败"] &&
+                  [probeStatus(@"100.0% packet loss", -1) isEqual:@"Ping 超时"] &&
+                  [probeStatus(@"network unreachable", -1) isEqual:@"探测失败"] &&
+                  pingTime(@"time=invalid") < 0, @"网络探测结果分类失败");
         event(@"探测", @"解析失败", -1, 100);
+        NSCAssert([query(@"SELECT count(*) FROM events WHERE type='链路'", @[]).firstObject[0] intValue] == 1,
+                  @"单次探测不应改变断网记录");
         [records.kind selectItemAtIndex:5];
         [records refresh:nil];
         NSCAssert(records.rows.count == 1 && [records.rows[0][2] isEqual:@"—"], @"探测历史异常");
@@ -183,7 +194,17 @@ int main(int argc, char **argv) {
         NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");
         updateSources(@"示例 B\tApp.123\n示例 B\tHelper.456\n");
         NSCAssert([ui.sources[@"示例 B"] count] == 2, @"辅助进程列表错误");
+        query(@"INSERT INTO tests VALUES(datetime('now','localtime'),'example.test',50,1,'')", @[]);
         NSData *snapshot = historyBackup();
+        NSMutableDictionary *oldFormat = [NSPropertyListSerialization propertyListWithData:snapshot
+            options:NSPropertyListMutableContainers format:nil error:nil];
+        oldFormat[@"format"] = @"Fluxora-1";
+        [oldFormat removeObjectForKey:@"downloads"];
+        NSData *oldFile = [NSPropertyListSerialization dataWithPropertyList:oldFormat
+            format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        NSCAssert(restoreHistory(oldFile) && query(@"SELECT * FROM fileRuns", @[]).count == 1 &&
+                  restoreHistory(snapshot) && query(@"SELECT * FROM fileRuns", @[]).count == 6,
+                  @"旧备份兼容或新下载记录恢复失败");
         NSCAssert(snapshot.length && !restoreHistory([NSData data]), @"非法备份未拒绝");
         NSCAssert(pruneHistory(1, YES) == 1 && pruneHistory(1, NO) == 1, @"清理预览与删除不一致");
         NSCAssert(restoreHistory(snapshot), @"备份恢复失败");

@@ -451,12 +451,14 @@ static void divider(NSView *v, int y) {
     NSString *name = self.rows[row][0];
     NSAlert *panel = [NSAlert new];
     panel.messageText = name;
-    panel.informativeText = @"当前归并进程（名称.PID）与独立带宽提醒。连续 3 次达到阈值后提醒。";
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 345, 165)];
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 46, 345, 119)];
+    panel.informativeText = @"打开时的进程快照。连续 3 次达到所选带宽阈值后提醒。";
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 225)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 46, 480, 179)];
     scroll.hasVerticalScroller = YES;
     NSTextView *text = [[NSTextView alloc] initWithFrame:scroll.bounds];
     text.editable = NO;
+    text.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    text.textContainerInset = NSMakeSize(6, 6);
     text.string = [self.sources[name] componentsJoinedByString:@"\n"] ?: @"当前无活跃进程";
     scroll.documentView = text;
     [view addSubview:scroll];
@@ -483,14 +485,17 @@ static void divider(NSView *v, int y) {
 - (void)filterApps:(id)sender {
     [self sortTraffic];
 }
-- (void)saveApps:(id)sender {
+- (NSArray *)exportApps {
     NSMutableArray *lines = [NSMutableArray arrayWithObject:@[
         @"应用", @"下载速度", @"上传速度", @"累计下载（字节）", @"累计上传（字节）", @"总计（字节）"
     ]];
     for (NSArray *a in self.rows)
         if ([self.lastRows containsString:@"\t"] && ![a[0] isEqual:@"等待活跃应用…"])
             [lines addObject:@[ a[0], a[1], a[2], a[8], a[9], a[10] ]];
-    exportRows(self.apps, lines);
+    return lines;
+}
+- (void)saveApps:(id)sender {
+    exportRows(self.apps, [self exportApps]);
 }
 - (void)defaultOrder:(id)sender {
     self.table.sortDescriptors = @[];
@@ -499,6 +504,8 @@ static void divider(NSView *v, int y) {
     if ([self.lastRows isEqual:rows])
         return;
     self.lastRows = rows;
+    if (![rows containsString:@"\t"])
+        self.sources = nil;
     NSMutableArray *entries = [NSMutableArray array];
     NSArray *sum = nil;
     for (NSString *line in [rows componentsSeparatedByString:@"\n"]) {

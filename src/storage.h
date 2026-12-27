@@ -1,9 +1,14 @@
 // 备份只包含固定字段的数据，不导入外部 SQL、表结构或设置。
 static NSArray *historyTables(void) {
-    return @[ @"daily", @"hourly", @"events", @"tests", @"probes" ];
+    return @[ @"daily", @"hourly", @"events", @"tests", @"probes", @"downloads" ];
+}
+static NSUInteger historyWidth(NSString *table) {
+    if ([table isEqual:@"downloads"])
+        return 6;
+    return [table isEqual:@"daily"] || [table isEqual:@"probes"] ? 4 : 5;
 }
 static NSData *historyBackup(void) {
-    NSMutableDictionary *snapshot = [@{ @"format": @"Fluxora-1" } mutableCopy];
+    NSMutableDictionary *snapshot = [@{ @"format": @"Fluxora-2" } mutableCopy];
     for (NSString *table in historyTables())
         snapshot[table] = query([@"SELECT * FROM " stringByAppendingString:table], @[]);
     return dbError ? nil : [NSPropertyListSerialization dataWithPropertyList:snapshot
@@ -13,13 +18,19 @@ static BOOL restoreHistory(NSData *data) {
     if (!data.length || !db || dbError)
         return NO;
     id snapshot = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
-    if (![snapshot isKindOfClass:NSDictionary.class] || ![snapshot[@"format"] isEqual:@"Fluxora-1"])
+    if (![snapshot isKindOfClass:NSDictionary.class])
+        return NO;
+    if ([snapshot[@"format"] isEqual:@"Fluxora-1"]) {
+        NSMutableDictionary *converted = [snapshot mutableCopy];
+        converted[@"downloads"] = @[];
+        snapshot = converted;
+    } else if (![snapshot[@"format"] isEqual:@"Fluxora-2"])
         return NO;
     for (NSString *table in historyTables()) {
         if (![snapshot[table] isKindOfClass:NSArray.class])
             return NO;
         for (id row in snapshot[table]) {
-            if (![row isKindOfClass:NSArray.class] || [row count] != (([table isEqual:@"daily"] || [table isEqual:@"probes"]) ? 4 : 5))
+            if (![row isKindOfClass:NSArray.class] || [row count] != historyWidth(table))
                 return NO;
             for (id value in row)
                 if (![value isKindOfClass:NSString.class] || [value length] > 4096)
@@ -36,7 +47,7 @@ static BOOL restoreHistory(NSData *data) {
     for (NSString *table in historyTables()) {
         query([@"DELETE FROM " stringByAppendingString:table], @[]);
         NSString *sql = [NSString stringWithFormat:@"INSERT INTO %@ VALUES(%@)", table,
-                         ([table isEqual:@"daily"] || [table isEqual:@"probes"]) ? @"?,?,?,?" : @"?,?,?,?,?"];
+                         @[ @"?,?,?,?", @"?,?,?,?,?", @"?,?,?,?,?,?" ][historyWidth(table) - 4]];
         for (NSArray *row in snapshot[table]) {
             query(sql, row);
             if (dbError)

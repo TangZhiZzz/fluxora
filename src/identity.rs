@@ -63,14 +63,7 @@ impl Identities {
             let Ok(pid) = pid.parse::<i32>() else {
                 continue;
             };
-            if let Some(stamp) = start(pid) {
-                if let Some(previous) = self.starts.insert(key.clone(), stamp) {
-                    if stamp == previous && self.groups.contains_key(&key) {
-                        continue;
-                    }
-                    prev.remove(&key);
-                }
-            } else if self.groups.contains_key(&key) {
+            if self.unchanged(&key, start(pid), prev) {
                 continue;
             }
             let mut buf = [0u8; 4096];
@@ -88,10 +81,50 @@ impl Identities {
             };
             self.groups.insert(key, group);
         }
+    }
+    // PID 被系统复用时不能拿新进程的累计量减去旧进程的读数。
+    fn unchanged(
+        &mut self,
+        key: &str,
+        stamp: Option<(u64, u64)>,
+        prev: &mut crate::net::Map,
+    ) -> bool {
+        if let Some(t) = stamp {
+            let previous = self.starts.insert(key.to_owned(), t);
+            if previous != Some(t) {
+                prev.remove(key);
+                return false;
+            }
+        }
+        self.groups.contains_key(key)
+    }
+    pub fn publish(
+        &self,
+        previous: &crate::net::Map,
+        current: &crate::net::Map,
+        seconds: f64,
+        bits: bool,
+    ) {
         let mut text = String::new();
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
         for (id, group) in &self.groups {
-            let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-            text.push_str(&format!("{}\t{}\n", clean(group), clean(id)));
+            let Some((name, pid)) = id.rsplit_once('.') else {
+                continue;
+            };
+            let rate = match (previous.get(id), current.get(id)) {
+                (Some(old), Some(now)) if seconds > 0. && old[0] <= now[0] && old[1] <= now[1] => {
+                    let speed = |i: usize| crate::speed((now[i] - old[i]) as f64 / seconds, bits);
+                    format!("↓ {}    ↑ {}", speed(0), speed(1))
+                }
+                _ => "等待基线".to_owned(),
+            };
+            text.push_str(&format!(
+                "{}\t{}  ·  PID {}  ·  {}\n",
+                clean(group),
+                clean(name),
+                pid,
+                rate
+            ));
         }
         unsafe {
             updateSources(&objc2_foundation::NSString::from_str(&text));
@@ -116,4 +149,17 @@ fn distinguish_bundles() {
     assert_eq!(ids.label("示例", "example.a"), "示例");
     assert_eq!(ids.label("辅助进程", "example.a"), "示例");
     assert_eq!(ids.label("示例", "example.b"), "示例 · example.b");
+}
+
+#[test]
+fn reused_pid_drops_only_old_baseline() {
+    let mut ids = Identities::default();
+    let key = "helper.42";
+    ids.groups.insert(key.into(), "示例".into());
+    ids.starts.insert(key.into(), (1, 1));
+    let mut prev = crate::net::Map::from([(key.into(), [100, 200]), ("other.1".into(), [8, 9])]);
+    assert!(ids.unchanged(key, Some((1, 1)), &mut prev));
+    assert!(!ids.unchanged(key, Some((2, 1)), &mut prev));
+    assert!(!prev.contains_key(key));
+    assert_eq!(prev["other.1"], [8, 9]);
 }

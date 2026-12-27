@@ -79,6 +79,7 @@ impl Apps {
             let dt = if (0.25..=7.).contains(&dt) { dt } else { 0. };
             self.owners.refresh(map.keys().cloned(), &mut self.prev);
             let current = accumulate(&self.prev, &map, &mut self.total, &self.owners);
+            self.owners.publish(&self.prev, &map, dt, bits);
             self.prev = map;
             self.rows = render(&self.total, &current, dt, bits);
             unsafe {
@@ -184,4 +185,16 @@ fn suspended_rates_keep_totals() {
     let total = Map::from([("A".into(), [123, 456])]);
     let row = render(&total, &total, 0., false);
     assert!(row.starts_with("合计\t—\t—\t123 B\t456 B\t579 B"));
+}
+
+#[test]
+fn exited_process_keeps_totals_without_new_traffic() {
+    let mut totals = Map::from([("helper".into(), [4, 8])]);
+    let before = parse("helper.1,100,10,\nhelper.2,120,20,");
+    let after = parse("helper.2,123,22,");
+    let diff = accumulate(&before, &after, &mut totals, &Default::default());
+    assert_eq!(diff["helper"], [3, 2]);
+    assert_eq!(totals["helper"], [7, 10]);
+    assert!(accumulate(&after, &Map::new(), &mut totals, &Default::default()).is_empty());
+    assert_eq!(totals["helper"], [7, 10]);
 }

@@ -31,6 +31,8 @@
 @property NSInteger cursor, successCount;
 @property NSString *node;
 @property NSTimeInterval started;
+@property uint64_t bytes, batchBytes;
+@property double duration;
 @end
 
 @implementation FluxoraSpeed
@@ -140,6 +142,9 @@
         if (values.count != 3)
             return;
         NSInteger http = [values[0] integerValue];
+        self.bytes = MAX(0, [values[1] longLongValue]);
+        self.batchBytes += self.bytes;
+        self.duration = [values[2] doubleValue];
         if (http >= 300) {
             self.status.stringValue =
                 [NSString stringWithFormat:@"HTTP %ld，请填写可直接下载的文件地址。", (long)http];
@@ -199,6 +204,7 @@
             return;
         }
     }
+    self.batchBytes = 0;
     self.cursor = 0;
     self.successCount = 0;
     [self nextNode];
@@ -208,6 +214,8 @@
     NSString *url = self.address.stringValue;
     NSURLComponents *parts = [NSURLComponents componentsWithString:self.nodes[self.cursor++]];
     self.node = parts.host;
+    self.duration = self.bytes = 0;
+    self.down.stringValue = self.up.stringValue = @"—";
     if (mode == 3)
         mode = 1;
     NSTask *task = [NSTask new];
@@ -261,9 +269,9 @@
                     ? [self.status.stringValue componentsSeparatedByString:@"，"].firstObject
                     : task.terminationStatus == 28 ? @"超时" : task.terminationStatus == 6 ? @"解析失败"
                     : task.terminationStatus == 7 ? @"连接失败" : @"下载失败";
-                query(@"INSERT INTO tests VALUES(datetime('now','localtime'),?,?,?,?)",
+                query(@"INSERT INTO downloads VALUES(datetime('now','localtime'),?,?,?,?,?)",
                       @[ self.node, @(ok ? self.down.stringValue.doubleValue : 0),
-                         @(NSProcessInfo.processInfo.systemUptime - self.started), reason ]);
+                         @(self.duration ?: NSProcessInfo.processInfo.systemUptime - self.started), reason, @(self.bytes) ]);
             }
             if (pageVisible(2))
                 [records refresh:nil];
@@ -271,11 +279,11 @@
                 [self nextNode];
             else if (self.nodes.count > 1)
                 self.status.stringValue =
-                    [NSString stringWithFormat:@"完成 %ld / %lu 个节点。%@", (long)self.successCount,
-                                               (unsigned long)self.nodes.count,
+                    [NSString stringWithFormat:@"成功 %ld / %lu 个节点，已下载 %@。%@", (long)self.successCount,
+                                               (unsigned long)self.nodes.count, amount(self.batchBytes),
                                                [prefs() boolForKey:@"private"]
                                                    ? @"历史记录已暂停。"
-                                                   : @"在「历史记录」中选择「测速记录」查看结果。"];
+                                                   : @"在历史记录的「测速明细」查看结果。"];
         });
     });
 }

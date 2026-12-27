@@ -97,6 +97,10 @@ static void prepareSchema(void) {
     query(@"CREATE TABLE IF NOT EXISTS probes(at TEXT,state TEXT,ms REAL,loss REAL)", @[]);
     query(@"CREATE INDEX IF NOT EXISTS probes_at ON probes(at)", @[]);
     query(@"CREATE TABLE IF NOT EXISTS tests(at TEXT,node TEXT,speed REAL,seconds REAL,reason TEXT)", @[]);
+    // 旧版仍会按五列写入 tests，新记录独立保存实际下载字节，回退不改变旧表结构。
+    query(@"CREATE TABLE IF NOT EXISTS downloads(at TEXT,node TEXT,speed REAL,seconds REAL,reason TEXT,bytes INTEGER)", @[]);
+    query(@"CREATE TEMP VIEW fileRuns AS SELECT at,node,speed,seconds,reason,bytes,rowid AS seq,1 AS recent FROM downloads "
+          @"UNION ALL SELECT at,node,speed,seconds,reason,NULL,rowid,0 FROM tests", @[]);
     query(@"CREATE TABLE IF NOT EXISTS events(at TEXT, type TEXT, node TEXT, down REAL, up REAL)", @[]);
 }
 static void saveDelta(NSString *date, NSString *name, uint64_t d, uint64_t u) {
@@ -546,14 +550,16 @@ static Records *records;
         self.plot.caption = @"最近 60 次探测 · 两条曲线共用数值刻度，未响应时延迟留空";
     } else if (k == 6 || k == 7) {
         BOOL grouped = k == 6;
-        self.headers = grouped ? @[ @"节点", @"平均下载 Mbps", @"平均耗时 秒", @"成功率", @"次数" ]
-                               : @[ @"时间", @"节点", @"下载 Mbps", @"耗时 秒", @"结果" ];
+        self.headers = grouped ? @[ @"节点", @"平均下载 Mbps", @"平均耗时 秒", @"成功率", @"次数", @"下载量" ]
+                               : @[ @"时间", @"节点", @"下载 Mbps", @"耗时 秒", @"结果", @"下载量" ];
         NSString *sort = @[ @"2 DESC", @"3 ASC", @"4 DESC" ][self.order.indexOfSelectedItem];
         NSString *sql = grouped ? [NSString stringWithFormat:
             @"SELECT node,avg(CASE WHEN reason='' THEN speed END),avg(CASE WHEN reason='' THEN seconds END),"
-             "100.0*avg(reason=''),count(*) FROM tests WHERE substr(at,1,10) BETWEEN ? AND ? "
+             "100.0*avg(reason=''),count(*),sum(bytes) FROM fileRuns WHERE substr(at,1,10) BETWEEN ? AND ? "
              "GROUP BY node ORDER BY %@ NULLS LAST,node", sort]
-            : @"SELECT at,node,speed,seconds,reason FROM tests WHERE substr(at,1,10) BETWEEN ? AND ? ORDER BY rowid DESC";
+            : @"SELECT at,node,speed,seconds,reason,bytes FROM fileRuns WHERE substr(at,1,10) BETWEEN ? AND ? ORDER BY at DESC,recent DESC,seq DESC";
+        NSMutableArray *raw = [NSMutableArray arrayWithObject:[[self.headers subarrayWithRange:NSMakeRange(0,5)]
+            arrayByAddingObject:@"已知下载量（字节）"]];
         for (NSArray *row in query(sql, @[ left, right ])) {
             NSString *(^fmt)(NSString *) = ^NSString *(NSString *v) {
                 return v.length ? [NSString stringWithFormat:@"%.2f", v.doubleValue] : @"—";
@@ -563,10 +569,15 @@ static Records *records;
             else
                 [data addObject:@[ row[0], row[1], [row[4] length] ? @"—" : fmt(row[2]), fmt(row[3]),
                                    [row[4] length] ? row[4] : @"成功" ]];
+            NSArray *cells = data.lastObject;
+            [raw addObject:[cells arrayByAddingObject:row[5]]];
+            data[data.count - 1] = [cells arrayByAddingObject:[row[5] length] ? amount([row[5] doubleValue]) : @"—"];
+
         }
-        self.summary.stringValue = grouped ? @"按主机汇总 · 速度和耗时只计算成功的文件测速" : @"文件测速 · 仅记录主机名和结果";
+        self.exportData = raw;
+        self.summary.stringValue = grouped ? @"按主机汇总 · 速度和耗时只计算成功的文件测速" : @"文件测速 · 已下载的响应内容，不含协议开销";
         self.plot.summary = @"";
-        self.plot.caption = @"取消的任务不计入成功率";
+        self.plot.caption = @"取消的任务不计入成功率 · 旧记录没有下载量，汇总只包含已知字节";
     } else {
         self.headers = k == 3 ? @[ @"时间", @"网络状态", @"", @"", @"类型" ]
                               : @[ @"时间", @"节点", @"下载 Mbps", @"上传 Mbps", @"方式" ];
@@ -593,14 +604,24 @@ static Records *records;
         self.summary.stringValue = dbError;
     if (k == 2 || k == 3)
         self.plot.caption = k == 3 ? @"网络路径变化见下表" : @"所选范围内最近 60 个有效样本";
+    BOOL files = k == 6 || k == 7;
+    self.plot.hidden = k == 3 || files;
+    if (self.plot.hidden) {
+        [self.table.enclosingScrollView setFrameSize:NSMakeSize(774, 425)];
+        if (files)
+            self.summary.toolTip = self.plot.caption;
+    }
+    if (!files)
+        self.summary.toolTip = self.summary.stringValue;
     self.plot.points = points;
     self.plot.needsDisplay = YES;
-    self.table.tableColumns[5].hidden = !perApp;
-    self.table.tableColumns[0].width = perApp ? 165 : 210;
-    self.table.tableColumns[1].width = perApp ? 98 : 190;
+    self.table.tableColumns[5].hidden = !perApp && !files;
+    self.table.tableColumns[5].width = files ? 94 : 185;
+    self.table.tableColumns[0].width = perApp ? 165 : files ? 165 : 210;
+    self.table.tableColumns[1].width = perApp ? 98 : files ? 150 : 190;
     self.table.tableColumns[2].width = perApp ? 98 : 106;
     self.table.tableColumns[3].width = perApp ? 98 : 106;
-    self.table.tableColumns[4].width = perApp ? 68 : 106;
+    self.table.tableColumns[4].width = perApp ? 68 : files ? 92 : 106;
     self.rows = data;
     for (NSUInteger i = 0; i < self.headers.count; i++)
         self.table.tableColumns[i].title = self.headers[i];

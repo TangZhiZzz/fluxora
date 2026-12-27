@@ -47,6 +47,9 @@ static void runTool(NSString *file, NSArray *args, int seconds, void (^done)(NSS
             [task waitUntilExit];
             text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             ok = task.terminationStatus == 0;
+            if (task.terminationReason == NSTaskTerminationReasonUncaughtSignal &&
+                task.terminationStatus == SIGTERM)
+                text = [@"请求超时\n" stringByAppendingString:text ?: @""];
         }
         NSString *value = text.length ? text : error.localizedDescription ?: @"请求超时或无结果";
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -68,11 +71,27 @@ static BOOL validHost(NSString *name) {
            [name rangeOfCharacterFromSet:bad].location == NSNotFound && ![name hasPrefix:@"-"] &&
            ![name hasPrefix:@"."];
 }
+static NSString *probeStatus(NSString *output, double ms) {
+    if (ms >= 0)
+        return @"响应";
+    for (NSString *pattern in @[ @"unknown host", @"cannot resolve", @"nodename nor servname",
+                                 @"name or service not known", @"getaddrinfo" ])
+        if ([output localizedCaseInsensitiveContainsString:pattern])
+            return @"解析失败";
+    if ([output containsString:@"100.0% packet loss"] || [output containsString:@"100% packet loss"] ||
+        [output localizedCaseInsensitiveContainsString:@"timeout"] || [output containsString:@"请求超时"])
+        return @"Ping 超时";
+    return @"探测失败";
+}
 static double pingTime(NSString *s) {
     NSRange loc = [s rangeOfString:@"time="];
     if (loc.location == NSNotFound)
         loc = [s rangeOfString:@"time<"];
-    return loc.location == NSNotFound ? -1 : [[s substringFromIndex:NSMaxRange(loc)] doubleValue];
+    if (loc.location == NSNotFound)
+        return -1;
+    double ms;
+    NSScanner *scanner = [NSScanner scannerWithString:[s substringFromIndex:NSMaxRange(loc)]];
+    return [scanner scanDouble:&ms] && isfinite(ms) && ms >= 0 ? ms : -1;
 }
 @interface FluxoraTools : NSObject
 @property NSWindow *panel;
@@ -204,9 +223,7 @@ static FluxoraTools *tools;
             }
             prev = v;
         }
-        NSString *result = ms >= 0 ? @"响应" : [s localizedCaseInsensitiveContainsString:@"unknown host"] ||
-            [s localizedCaseInsensitiveContainsString:@"cannot resolve"] ? @"解析失败" :
-            [s containsString:@"100.0% packet loss"] ? @"未响应" : @"探测失败";
+        NSString *result = probeStatus(s, ms);
         event(@"探测", result, ms, 100. * missing / self.samples.count);
         latencyText = ms < 0 ? result : [NSString stringWithFormat:@"%.1f ms", ms];
         self.stats.stringValue =
