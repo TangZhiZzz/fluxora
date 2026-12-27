@@ -29,3 +29,8 @@ jobs:
           version=$(./version.sh)
           cd dist
           shasum -a 256 -c "Fluxora-$version-arm64.pkg.sha256"
+      - name: 在一次性 Mac 上验证首次安装、覆盖、收据与回退
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'TangZhiZzz/fluxora'
+        env:
+          FLUXORA_CI_HOST: ${{ runner.environment }}
+        run: ./tests/install-ci.sh
