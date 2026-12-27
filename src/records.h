@@ -55,6 +55,7 @@ static NSArray *query(NSString *sql, NSArray *args) {
     sqlite3_finalize(stmt);
     return rows;
 }
+static void prepareSchema(void);
 static void startRecords(void) {
     checking = [NSProcessInfo.processInfo.arguments containsObject:@"--check"];
     benchmarking = checking && [NSProcessInfo.processInfo.arguments containsObject:@"--benchmark"];
@@ -79,6 +80,9 @@ static void startRecords(void) {
         db = NULL;
         return;
     }
+    prepareSchema();
+}
+static void prepareSchema(void) {
     sqlite3_busy_timeout(db, 200);
     query(@"PRAGMA journal_mode=WAL", @[]);
     query(@"PRAGMA synchronous=NORMAL", @[]);
@@ -89,6 +93,8 @@ static void startRecords(void) {
           @"PRIMARY KEY(day,hour,scope))", @[]);
     query(@"CREATE TEMP VIEW usage AS SELECT day,hour,scope,down,up FROM hourly UNION ALL "
           @"SELECT day,-1,'旧版汇总',down,up FROM daily WHERE name=''", @[]);
+    query(@"CREATE TABLE IF NOT EXISTS probes(at TEXT,state TEXT,ms REAL,loss REAL)", @[]);
+    query(@"CREATE INDEX IF NOT EXISTS probes_at ON probes(at)", @[]);
     query(@"CREATE TABLE IF NOT EXISTS tests(at TEXT,node TEXT,speed REAL,seconds REAL,reason TEXT)", @[]);
     query(@"CREATE TABLE IF NOT EXISTS events(at TEXT, type TEXT, node TEXT, down REAL, up REAL)", @[]);
 }
@@ -99,7 +105,11 @@ static void saveDelta(NSString *date, NSString *name, uint64_t d, uint64_t u) {
               @[ date, name, @(d), @(u) ]);
 }
 static void event(NSString *type, NSString *node, double down, double up) {
-    if (![prefs() boolForKey:@"private"])
+    if ([prefs() boolForKey:@"private"])
+        return;
+    if ([type isEqual:@"探测"])
+        query(@"INSERT INTO probes VALUES(datetime('now','localtime'),?,?,?)", @[ node, @(down), @(up) ]);
+    else
         query(@"INSERT INTO events VALUES(datetime('now','localtime'),?,?,?,?)",
               @[ type, node ?: @"", @(down), @(up) ]);
 }
@@ -424,8 +434,8 @@ static Records *records;
         }
     } else if (k == 5) {
         self.headers = @[ @"时间", @"探测状态", @"延迟 ms", @"丢包率 %", @"方式" ];
-        NSArray *rows = query(@"SELECT at,node,down,up FROM events WHERE type='探测' AND "
-                              @"substr(at,1,10) BETWEEN ? AND ? ORDER BY rowid DESC", @[ left, right ]);
+        NSArray *rows = query(@"SELECT at,state,ms,loss FROM probes WHERE at BETWEEN ? AND ?||' 23:59:59' "
+                              @"ORDER BY at DESC,rowid DESC LIMIT 1000", @[ left, right ]);
         for (NSArray *row in rows) {
             double ms = [row[2] doubleValue], loss = [row[3] doubleValue];
             [data addObject:@[ row[0], row[1], ms < 0 ? @"—" : [NSString stringWithFormat:@"%.1f", ms],
@@ -433,7 +443,7 @@ static Records *records;
             if (points.count < 60)
                 [points insertObject:@[ @(ms), @(loss) ] atIndex:0];
         }
-        self.summary.stringValue = @"持续 Ping · 丢包率按最近最多 60 次探测计算，包含解析失败";
+        self.summary.stringValue = @"最近 1000 条 · 丢包率按最多 60 次探测计算，含解析失败";
         self.plot.summary = @"延迟 ms\n丢包率 %";
         self.plot.caption = @"最近 60 次探测 · 两条曲线共用数值刻度，未响应时延迟留空";
     } else if (k == 6 || k == 7) {
@@ -463,7 +473,7 @@ static Records *records;
         self.headers = k == 3 ? @[ @"时间", @"网络状态", @"", @"", @"类型" ]
                               : @[ @"时间", @"节点", @"下载 Mbps", @"上传 Mbps", @"方式" ];
         NSArray *rows = query(@"SELECT at,node,printf('%.2f',down),printf('%.2f',up),type FROM events WHERE "
-                              @"type<>'探测' AND substr(at,1,10) BETWEEN ? AND ? AND (type='链路')=? ORDER BY rowid DESC",
+                              @"substr(at,1,10) BETWEEN ? AND ? AND (type='链路')=? ORDER BY rowid DESC",
                               @[ left, right, @(k == 3) ]);
         for (NSArray *row in rows) {
             [data addObject:@[

@@ -1,6 +1,6 @@
 // 备份只包含固定字段的数据，不导入外部 SQL、表结构或设置。
 static NSArray *historyTables(void) {
-    return @[ @"daily", @"hourly", @"events", @"tests" ];
+    return @[ @"daily", @"hourly", @"events", @"tests", @"probes" ];
 }
 static NSData *historyBackup(void) {
     NSMutableDictionary *snapshot = [@{ @"format": @"Fluxora-1" } mutableCopy];
@@ -19,7 +19,7 @@ static BOOL restoreHistory(NSData *data) {
         if (![snapshot[table] isKindOfClass:NSArray.class])
             return NO;
         for (id row in snapshot[table]) {
-            if (![row isKindOfClass:NSArray.class] || [row count] != ([table isEqual:@"daily"] ? 4 : 5))
+            if (![row isKindOfClass:NSArray.class] || [row count] != (([table isEqual:@"daily"] || [table isEqual:@"probes"]) ? 4 : 5))
                 return NO;
             for (id value in row)
                 if (![value isKindOfClass:NSString.class] || [value length] > 4096)
@@ -36,7 +36,7 @@ static BOOL restoreHistory(NSData *data) {
     for (NSString *table in historyTables()) {
         query([@"DELETE FROM " stringByAppendingString:table], @[]);
         NSString *sql = [NSString stringWithFormat:@"INSERT INTO %@ VALUES(%@)", table,
-                         [table isEqual:@"daily"] ? @"?,?,?,?" : @"?,?,?,?,?"];
+                         ([table isEqual:@"daily"] || [table isEqual:@"probes"]) ? @"?,?,?,?" : @"?,?,?,?,?"];
         for (NSArray *row in snapshot[table]) {
             query(sql, row);
             if (dbError)

@@ -209,6 +209,21 @@ int main(int argc, char **argv) {
         NSCAssert([saved[0][0] intValue] == 4009, @"重开历史不一致");
         sqlite3_close(db);
         db = NULL;
+        NSCAssert(sqlite3_open(":memory:", &db) == SQLITE_OK, @"升级样例无法创建");
+        query(@"CREATE TABLE daily(day TEXT,name TEXT,down INTEGER,up INTEGER,PRIMARY KEY(day,name))", @[]);
+        query(@"CREATE TABLE events(at TEXT,type TEXT,node TEXT,down REAL,up REAL)", @[]);
+        query(@"INSERT INTO daily VALUES('2024-02-29','',123,456)", @[]);
+        query(@"INSERT INTO daily VALUES('2024-02-29','示例',123,456)", @[]);
+        prepareSchema();
+        query(@"INSERT INTO hourly VALUES('2024-02-29',23,'en0',7,8)", @[]);
+        query(@"INSERT INTO hourly VALUES('2024-03-01',0,'自动汇总',100,200)", @[]);
+        NSArray *sum = query(@"SELECT day,sum(down),sum(up) FROM usage GROUP BY day ORDER BY day", @[]);
+        NSCAssert(!dbError && sum.count == 2 && [sum[0][1] intValue] == 130 &&
+                  [sum[0][2] intValue] == 464 && [sum[1][1] intValue] == 100, @"旧库跨日升级错误");
+        NSCAssert([query(@"SELECT down FROM daily WHERE name=''", @[]).firstObject[0] intValue] == 123,
+                  @"旧版历史被覆盖");
+        sqlite3_close(db);
+        db = NULL;
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         NSLog(@"本地历史、应用筛选、网络详情、Ping 与多节点测速通过");
     }

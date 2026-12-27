@@ -179,6 +179,7 @@ static void showPanelImpl(int tag);
                   query(@"BEGIN", @[]);
                   query(@"DELETE FROM daily", @[]);
                   query(@"DELETE FROM hourly", @[]);
+                  query(@"DELETE FROM probes", @[]);
                   query(@"DELETE FROM tests", @[]);
                   query(@"DELETE FROM events", @[]);
                   query(@"COMMIT", @[]);
