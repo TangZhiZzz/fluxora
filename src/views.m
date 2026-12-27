@@ -139,6 +139,7 @@ static NSWindow *window(NSString *title, int w, int h) {
     [win center];
     return win;
 }
+static BOOL pageVisible(int page);
 #import "records.h"
 #import "tools.h"
 #import "speed.h"
@@ -665,6 +666,7 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
     NSArray *parts = [title componentsSeparatedByString:@"\n"];
     static unsigned ticks;
     if (benchmarking) {
+        benchmarkTicks++;
         static double previous;
         double now = NSProcessInfo.processInfo.systemUptime;
         if (previous)

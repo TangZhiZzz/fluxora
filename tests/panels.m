@@ -132,6 +132,11 @@ int main(int argc, char **argv) {
         NSCAssert(!s.task, @"取消测速失败");
         showPanelImpl(6);
         [s run:nil];
+        NSCAssert(s.task, @"测试任务未启动");
+        [dashboard.window performClose:nil];
+        NSCAssert(!s.task && !dashboard.window.visible, @"关闭主窗口后测速未停止");
+        showPanelImpl(6);
+        [s run:nil];
         showPanelImpl(17);
         NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:12];
         while ((s.task || !tools.run.enabled || tools.reading) && limit.timeIntervalSinceNow > 0)

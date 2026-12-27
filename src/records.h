@@ -2,6 +2,7 @@
 static sqlite3 *db;
 static BOOL checking, benchmarking;
 static double maxTick;
+static unsigned benchmarkTicks;
 static NSString *dbPath, *dbError;
 static NSMutableDictionary<NSString *, NSMutableArray *> *series;
 static NSMutableDictionary *streak;

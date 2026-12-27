@@ -265,7 +265,7 @@
                       @[ self.node, @(ok ? self.down.stringValue.doubleValue : 0),
                          @(NSProcessInfo.processInfo.systemUptime - self.started), reason ]);
             }
-            if (records.panel.visible)
+            if (pageVisible(2))
                 [records refresh:nil];
             if (self.cursor < self.nodes.count)
                 [self nextNode];

@@ -138,7 +138,7 @@ static FluxoraTools *tools;
             }
             last = up;
             self.summary.stringValue = up ? @"●  网络路径可用" : @"○  网络路径不可用";
-            if (self.panel.visible)
+            if (pageVisible(4))
                 [self details:nil];
         });
         nw_path_monitor_start(self.path);

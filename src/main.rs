@@ -57,7 +57,7 @@ unsafe extern "C" {
     fn recordNetwork(rows: &NSString, automatic: bool);
     fn recordApps(rows: &NSString, seconds: f64);
     fn checkUI(item: Obj);
-    fn runBenchmark(seconds: i32);
+    fn runBenchmark(seconds: i32, extra: i32) -> i32;
 }
 fn speed(n: f64, bits: bool) -> String {
     if bits {
@@ -258,8 +258,14 @@ fn main() {
                 .skip_while(|arg| arg != "--benchmark")
                 .nth(1)
             {
-                runBenchmark(n.parse().expect("请输入每种状态的测试秒数"));
-                return;
+                let extra = std::env::args()
+                    .skip_while(|arg| arg != "--background-seconds")
+                    .nth(1)
+                    .map_or(0, |s| s.parse().expect("请输入后台测试秒数"));
+                std::process::exit(runBenchmark(
+                    n.parse().expect("请输入每种状态的测试秒数"),
+                    extra,
+                ));
             }
             let _: () = msg_send![&*handler,menuNeedsUpdate:&*menu];
             let until: Obj = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:2.3f64];
