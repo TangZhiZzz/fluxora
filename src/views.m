@@ -93,6 +93,9 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 @property NSArray *rows, *rawRows;
 @property NSArray<NSTextField *> *footer;
 @property NSString *lastRows;
+@property BOOL tableDirty;
+@property NSData *pendingSamples;
+- (void)sortTraffic;
 @property FluxoraSpeed *speed;
 @property NSTableView *table;
 @property NSSearchField *search;
@@ -348,6 +351,7 @@ static void divider(NSView *v, int y) {
                          ?: [NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil];
         [cell addSubview:icon];
         NSTextField *name = label(cell, NSMakeRect(25, 6, 166, 18), entry[0], 12);
+        name.lineBreakMode = NSLineBreakByTruncatingMiddle;
         name.toolTip = entry[0];
         double ratio = ([entry[6] doubleValue] + [entry[7] doubleValue]) / MAX(1, self.bandwidth);
         NSView *bar = [[NSView alloc] initWithFrame:NSMakeRect(25, 1, 166 * ratio, 3)];
@@ -366,6 +370,7 @@ static void divider(NSView *v, int y) {
     return f;
 }
 - (void)sortTraffic {
+    self.tableDirty = NO;
     NSSortDescriptor *d = self.table.sortDescriptors.firstObject;
     NSInteger col = d ? d.key.integerValue : -1;
     BOOL asc = d.ascending;
@@ -518,7 +523,9 @@ static void divider(NSView *v, int y) {
         ]];
     self.bandwidth = [sum[6] doubleValue] + [sum[7] doubleValue];
     self.rawRows = entries;
-    [self sortTraffic];
+    self.tableDirty = YES;
+    if ((checking && !benchmarking) || !self.table.isHiddenOrHasHiddenAncestor)
+        [self sortTraffic];
 }
 - (void)openHistory:(id)sender {
     showPanelImpl(16);
@@ -635,7 +642,22 @@ void clearSamples(void) {
     ui.chosen = nil;
     [ui updatePlot];
 }
-void attachPlot(NSMenuItem *row) { row.view = ui.plot; }
+static void presentSamples(void) {
+    if (!ui.pendingSamples)
+        return;
+    const double *data = ui.pendingSamples.bytes;
+    NSUInteger count = ui.pendingSamples.length / (2 * sizeof(double));
+    NSMutableArray *points = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++)
+        [points addObject:@[ @(data[2 * i]), @(data[2 * i + 1]) ]];
+    ui.plot.points = points;
+    ui.pendingSamples = nil;
+    ui.plot.needsDisplay = YES;
+}
+void attachPlot(NSMenuItem *row) {
+    presentSamples();
+    row.view = ui.plot;
+}
 int options(void) { return [prefs() boolForKey:@"bits"] + 2 * [prefs() boolForKey:@"pauseApps"] + 4 * tools.offline; }
 void refreshUI(NSStatusItem *item, NSString *title, const double *data, int count, NSString *rows,
                uint64_t down, uint64_t up) {
@@ -685,8 +707,7 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
         }
         if (![icons isEqual:ui.icons]) {
             ui.icons = icons;
-            if (pageVisible(1))
-                [ui sortTraffic];
+            ui.tableDirty = YES;
         }
     }
     if (ticks % 15 == 0 && pageVisible(2))
@@ -752,18 +773,21 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
                                                          amount(maxDown), amount(maxUp)];
     }
     [item.button setAccessibilityLabel:item.button.toolTip];
-    NSMutableArray *points = [NSMutableArray array];
-    for (int i = 0; i < count; i++)
-        [points addObject:@[ @(data[2 * i]), @(data[2 * i + 1]) ]];
-    ui.plot.points = points;
+    // Rust 的采样数组只在本次调用期间有效。菜单打开前只保留一份连续的字节副本。
+    ui.pendingSamples = [NSData dataWithBytes:data length:sizeof(double) * 2 * count];
     ui.plot.summary = title;
-    ui.plot.needsDisplay = YES;
+    if ((checking && !benchmarking) || pageVisible(0) || ui.plot.window.visible)
+        presentSamples();
     if ((checking && !benchmarking) || pageVisible(0) || pageVisible(1))
         [ui loadRows:rows];
     if ((checking && !benchmarking) || pageVisible(0))
         [dashboard update:parts down:down up:up];
-    if (pageVisible(1))
-        [ui updatePlot];
+    if (pageVisible(1)) {
+        if (ui.tableDirty)
+            [ui sortTraffic];
+        else
+            [ui updatePlot];
+    }
 }
 void checkUI(NSStatusItem *item) {
     for (int i = 0; i < dashboard.pages.count; i++) {

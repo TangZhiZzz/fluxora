@@ -1,6 +1,7 @@
 // 所有业务页面共用一个窗口，保留切换前的筛选、排序和测速状态。
 @interface Dashboard : NSObject <NSWindowDelegate, NSApplicationDelegate>
 @property NSWindow *window;
+@property NSButton *gear;
 @property NSArray<NSView *> *pages;
 @property NSSegmentedControl *tabs;
 @property NSPopUpButton *adapter;
@@ -15,9 +16,66 @@
 @end
 static Dashboard *dashboard;
 static BOOL pageVisible(int page) {
-    return dashboard.window.visible && dashboard.tabs.selectedSegment == page;
+    return dashboard.window.visible && !dashboard.window.miniaturized && dashboard.tabs.selectedSegment == page;
+}
+// 保持控件原字号，只在可用区域不足时提供滚动。
+static void fitWindow(NSWindow *win, NSRect area) {
+    if (NSIsEmptyRect(area))
+        return;
+    NSScrollView *scroll = [win.contentView isKindOfClass:NSScrollView.class] ? win.contentView : nil;
+    NSView *body = scroll ? scroll.documentView : win.contentView;
+    NSSize full = body.frame.size;
+    NSRect content = [win contentRectForFrameRect:area];
+    NSSize size = NSMakeSize(MIN(full.width, content.size.width), MIN(full.height, content.size.height));
+    BOOL compact = !NSEqualSizes(size, full);
+    if (compact && !scroll) {
+        scroll = [[NSScrollView alloc] initWithFrame:body.frame];
+        scroll.drawsBackground = NO;
+        scroll.autohidesScrollers = YES;
+        scroll.hasHorizontalScroller = scroll.hasVerticalScroller = YES;
+        win.contentView = scroll;
+        body.autoresizingMask = NSViewNotSizable;
+        scroll.documentView = body;
+    } else if (!compact && scroll) {
+        scroll.documentView = nil;
+        win.contentView = body;
+        [body setFrameSize:full];
+        scroll = nil;
+    }
+    NSRect frame = [win frameRectForContentRect:(NSRect){ NSZeroPoint, size }];
+    frame.origin.x = MAX(NSMinX(area), MIN(NSMinX(win.frame), NSMaxX(area) - frame.size.width));
+    frame.origin.y = MAX(NSMinY(area), MIN(NSMaxY(win.frame), NSMaxY(area)) - frame.size.height);
+    if (!NSEqualRects(frame, win.frame)) {
+        [win setFrame:frame display:YES];
+        if (scroll) {
+            [scroll tile];
+            [body scrollPoint:NSMakePoint(0, MAX(0, full.height - scroll.contentSize.height))];
+        }
+    }
 }
 @implementation Dashboard
+- (void)screenChanged:(NSNotification *)note {
+    for (NSWindow *win in @[ self.window, ui.settings ])
+        if (win.visible && !win.attachedSheet)
+            fitWindow(win, (win.screen ?: NSScreen.mainScreen).visibleFrame);
+}
+- (NSEvent *)handleKey:(NSEvent *)event {
+    NSWindow *target = event.window;
+    if ((target != self.window && target != ui.settings) || target.attachedSheet ||
+        (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) != NSEventModifierFlagCommand)
+        return event;
+    if ([event.charactersIgnoringModifiers isEqual:@"w"]) {
+        [target performClose:nil];
+        if (target == ui.settings && self.window.visible)
+            [self.window makeKeyAndOrderFront:nil];
+        return nil;
+    }
+    if ([event.charactersIgnoringModifiers isEqual:@","]) {
+        [self preferences:nil];
+        return nil;
+    }
+    return event;
+}
 - (NSView *)box:(NSView *)root rect:(NSRect)frame {
     NSBox *box = [[NSBox alloc] initWithFrame:frame];
     box.boxType = NSBoxCustom;
@@ -170,6 +228,8 @@ static BOOL pageVisible(int page) {
             : i ? @""
                 : ([prefs() boolForKey:@"pauseApps"] ? @"应用统计已暂停"
                     : [ui.lastRows hasPrefix:@"无法读取"] ? @"应用采样失败" : @"暂无活跃应用");
+        self.names[i].lineBreakMode = NSLineBreakByTruncatingMiddle;
+        self.names[i].toolTip = row ? row[0] : nil;
         self.icons[i].image = row ? (ui.icons[row[0]]
                                          ?: [NSImage imageWithSystemSymbolName:@"app"
                                                       accessibilityDescription:nil])
@@ -186,8 +246,12 @@ static BOOL pageVisible(int page) {
     [self.window makeFirstResponder:nil];
     for (int i = 0; i < self.pages.count; i++)
         self.pages[i].hidden = i != page;
-    if (page == 1)
-        [ui updatePlot];
+    if (page == 1) {
+        if (ui.tableDirty)
+            [ui sortTraffic];
+        else
+            [ui updatePlot];
+    }
     if (page == 2)
         [records refresh:nil];
     if (page == 3) {
@@ -215,24 +279,13 @@ static BOOL pageVisible(int page) {
     self.window.delegate = self;
     if (!checking) {
         NSApp.delegate = self;
-        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                              handler:^NSEvent *(NSEvent *e) {
-                                                  if ((e.window == self.window || e.window == ui.settings) &&
-                                                      !e.window.attachedSheet &&
-                                                      (e.modifierFlags &
-                                                       NSEventModifierFlagDeviceIndependentFlagsMask) ==
-                                                          NSEventModifierFlagCommand) {
-                                                      if ([e.charactersIgnoringModifiers isEqual:@"w"]) {
-                                                          [e.window performClose:nil];
-                                                          return nil;
-                                                      }
-                                                      if ([e.charactersIgnoringModifiers isEqual:@","]) {
-                                                          showPanelImpl(9);
-                                                          return nil;
-                                                      }
-                                                  }
-                                                  return e;
-                                              }];
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+            return [self handleKey:event];
+        }];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(screenChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
+        for (NSWindow *win in @[ self.window, ui.settings ])
+            [center addObserver:self selector:@selector(screenChanged:) name:NSWindowDidChangeScreenNotification object:win];
     }
     NSView *root = self.window.contentView;
     self.tabs = [NSSegmentedControl
@@ -247,6 +300,7 @@ static BOOL pageVisible(int page) {
                                                          accessibilityDescription:@"设置"]
                                         target:self
                                         action:@selector(preferences:)];
+    self.gear = gear;
     gear.frame = NSMakeRect(819, 650, 38, 32);
     gear.bordered = NO;
     gear.toolTip = @"流光设置  ⌘,";
@@ -276,6 +330,8 @@ static BOOL pageVisible(int page) {
 @end
 void showPanel(int tag) { showPanelImpl(tag); }
 static void showPanelImpl(int tag) {
+    NSWindow *target = tag == 9 ? ui.settings : dashboard.window;
+    fitWindow(target, (target.screen ?: NSScreen.mainScreen).visibleFrame);
     if (tag == 9) {
         [ui loginState];
         [ui syncDisplay];
