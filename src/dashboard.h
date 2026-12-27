@@ -48,7 +48,7 @@ static BOOL pageVisible(int page) {
     }
     self.values = fields;
     NSView *trend = [self box:v rect:NSMakeRect(24, 258, 834, 206)];
-    label(trend, NSMakeRect(18, 163, 400, 23), @"实时流量  ·  最近 60 秒", 15);
+    label(trend, NSMakeRect(18, 163, 400, 23), @"实时流量  ·  最近 60 次采样", 15);
     self.chart = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 5, 830, 152)];
     [trend addSubview:self.chart];
     NSView *list = [self box:v rect:NSMakeRect(24, 55, 834, 188)];
@@ -152,7 +152,7 @@ static BOOL pageVisible(int page) {
     NSMutableArray *top = [NSMutableArray array];
     for (NSArray *row in ui.rawRows) {
         double value = [row[6] doubleValue] + [row[7] doubleValue];
-        if (value <= 0)
+        if (value <= 0 || [row[1] isEqual:@"—"])
             continue;
         NSInteger j = 0;
         while (j < top.count && [top[j][6] doubleValue] + [top[j][7] doubleValue] >= value)
@@ -168,7 +168,8 @@ static BOOL pageVisible(int page) {
         self.names[i].stringValue =
             row ? row[0]
             : i ? @""
-                : ([prefs() boolForKey:@"pauseApps"] ? @"应用统计已暂停" : @"暂无活跃应用");
+                : ([prefs() boolForKey:@"pauseApps"] ? @"应用统计已暂停"
+                    : [ui.lastRows hasPrefix:@"无法读取"] ? @"应用采样失败" : @"暂无活跃应用");
         self.icons[i].image = row ? (ui.icons[row[0]]
                                          ?: [NSImage imageWithSystemSymbolName:@"app"
                                                       accessibilityDescription:nil])

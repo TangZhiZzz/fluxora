@@ -57,6 +57,7 @@ unsafe extern "C" {
     fn recordNetwork(d: u64, u: u64, scope: &NSString);
     fn recordApps(rows: &NSString, seconds: f64);
     fn checkUI(item: Obj);
+    fn runBenchmark(seconds: i32);
 }
 fn speed(n: f64, bits: bool) -> String {
     if bits {
@@ -102,8 +103,16 @@ impl Monitor {
                 .and_then(|t| now.duration_since(t).ok())
                 .map_or(0., |d| d.as_secs_f64());
             let (diff, rates) = net::sample(&self.prev, &map, &self.selected, dt);
-            unsafe {
-                recordNetwork(diff[0], diff[1], &NSString::from_str(&self.selected));
+            let rates = if flags & 4 == 0 {
+                rates
+            } else {
+                self.last = None;
+                None
+            };
+            if rates.is_some() || diff != [0, 0] {
+                unsafe {
+                    recordNetwork(diff[0], diff[1], &NSString::from_str(&self.selected));
+                }
             }
             self.prev = map;
             for (total, d) in self.total.iter_mut().zip(diff) {
@@ -114,6 +123,8 @@ impl Monitor {
                 "暂无可用网卡".into()
             } else if !self.selected.is_empty() && !self.prev.contains_key(&self.selected) {
                 format!("{} 离线", self.selected)
+            } else if flags & 4 != 0 {
+                "网络路径不可用".into()
             } else if let Some(rates) = rates {
                 format!(
                     "↓ {}\n↑ {}",
@@ -239,6 +250,13 @@ fn main() {
         let run: Obj = msg_send![class!(NSRunLoop), mainRunLoop];
         let _: () = msg_send![run,addTimer:timer, forMode:NSRunLoopCommonModes];
         if std::env::args().any(|a| a == "--check") {
+            if let Some(n) = std::env::args()
+                .skip_while(|arg| arg != "--benchmark")
+                .nth(1)
+            {
+                runBenchmark(n.parse().expect("请输入每种状态的测试秒数"));
+                return;
+            }
             let _: () = msg_send![&*handler,menuNeedsUpdate:&*menu];
             let until: Obj = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:2.3f64];
             let _: () = msg_send![run,runUntilDate:until];

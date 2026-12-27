@@ -186,6 +186,16 @@ int main(int argc, char **argv) {
         NSCalendar *cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
         NSDate *march = [cal dateWithEra:1 year:2024 month:3 day:1 hour:12 minute:0 second:0 nanosecond:0];
         NSCAssert([cycleStart(march, 28) isEqual:@"2024-02-28"], @"闰年账期错误");
+        saveNetwork(march, @"en9", 42, 84);
+        saveNetwork([march dateByAddingTimeInterval:7200], @"en9", 1, 2);
+        [records.kind selectItemAtIndex:4];
+        [records.range selectItemAtIndex:5];
+        [records refresh:nil];
+        [records.scope selectItemWithTitle:@"en9"];
+        [records refresh:nil];
+        NSCAssert(records.plot.points.count == 3 && [records.plot.points[1][0] intValue] < 0 &&
+                  records.rows.count == 2, @"小时缺口处理错误");
+        NSCAssert(restoreHistory(snapshot), @"恢复测试数据失败");
         NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         sqlite3 *copy = NULL;
         NSCAssert(sqlite3_open(path.fileSystemRepresentation, &copy) == SQLITE_OK, @"临时数据库不可用");

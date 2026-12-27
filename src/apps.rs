@@ -2,7 +2,7 @@ use crate::net::{Map, amount};
 use std::{
     process::Command,
     sync::mpsc::{self, Receiver},
-    time::Instant,
+    time::SystemTime,
 };
 
 fn parse(data: &str) -> Map {
@@ -45,7 +45,7 @@ pub struct Apps {
     prev: Map,
     owners: crate::identity::Identities,
     total: Map,
-    last: Option<Instant>,
+    last: Option<SystemTime>,
     rx: Option<Receiver<Map>>,
     pub rows: String,
 }
@@ -63,15 +63,20 @@ impl Apps {
             self.rx = None;
             if map.is_empty() {
                 self.rows = "无法读取 nettop 数据".into();
+                unsafe {
+                    crate::recordApps(&objc2_foundation::NSString::from_str(""), 0.);
+                }
                 self.prev.clear();
                 self.last = None;
                 return;
             }
-            let now = Instant::now();
+            let now = SystemTime::now();
             let dt = self
                 .last
                 .replace(now)
-                .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
+                .and_then(|t| now.duration_since(t).ok())
+                .map_or(0., |v| v.as_secs_f64());
+            let dt = if (0.25..=7.).contains(&dt) { dt } else { 0. };
             self.owners.refresh(map.keys().cloned(), &mut self.prev);
             let current = accumulate(&self.prev, &map, &mut self.total, &self.owners);
             self.prev = map;
@@ -80,7 +85,10 @@ impl Apps {
                 crate::recordApps(&objc2_foundation::NSString::from_str(&self.rows), dt);
             }
         }
-        if self.last.is_some_and(|t| t.elapsed().as_secs() < 2) {
+        if self
+            .last
+            .is_some_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() < 2))
+        {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -115,10 +123,17 @@ fn render(total: &Map, current: &Map, dt: f64, bits: bool) -> String {
     let format_row = |name: &str, [d, u, td, tu]: [u64; 4]| {
         let name = name.replace(['\t', '\n', '\r'], " ");
         let combined = td + tu;
+        let rate = |bytes: u64| {
+            if dt > 0. {
+                crate::speed(bytes as f64 / dt, bits)
+            } else {
+                "—".to_string()
+            }
+        };
         format!(
             "{name}\t{}\t{}\t{}\t{}\t{}\t{d}\t{u}\t{td}\t{tu}\t{combined}",
-            crate::speed(d as f64 / dt, bits),
-            crate::speed(u as f64 / dt, bits),
+            rate(d),
+            rate(u),
             amount(td as f64),
             amount(tu as f64),
             amount(combined as f64)
@@ -162,4 +177,11 @@ fn combined_traffic() {
         .map(|line| line.split('\t').nth(5).unwrap())
         .collect();
     assert_eq!(values, ["2.0 MB", "1.2 MB", "750 KB"]);
+}
+
+#[test]
+fn suspended_rates_keep_totals() {
+    let total = Map::from([("A".into(), [123, 456])]);
+    let row = render(&total, &total, 0., false);
+    assert!(row.starts_with("合计\t—\t—\t123 B\t456 B\t579 B"));
 }

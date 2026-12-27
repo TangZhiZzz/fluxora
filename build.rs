@@ -7,6 +7,7 @@ fn main() {
         "tools.h",
         "settings.h",
         "storage.h",
+        "benchmark.h",
         "dashboard.h",
     ] {
         println!("cargo:rerun-if-changed=src/{file}");

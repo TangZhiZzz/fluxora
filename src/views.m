@@ -54,19 +54,19 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
                                                    : (60. - self.points.count + j) / 59.),
                             26 + h * [v[i] doubleValue] / peak);
             j++;
-            if (connected)
+            if (connected) {
                 [path lineToPoint:pt];
-            else
+            } else {
                 [path moveToPoint:pt];
+                if (j == self.points.count || [self.points[j][i] doubleValue] < 0) {
+                    [ink(i) setFill];
+                    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 3, pt.y - 3, 6, 6)] fill];
+                }
+            }
             connected = YES;
         }
         [ink(i) setStroke];
         [path stroke];
-        if (self.points.count == 1 && connected) {
-            [ink(i) setFill];
-            NSPoint p = path.currentPoint;
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x - 3, p.y - 3, 6, 6)] fill];
-        }
     }
     NSDictionary *small = @{
         NSFontAttributeName : [NSFont systemFontOfSize:11],
@@ -409,7 +409,8 @@ static void divider(NSView *v, int y) {
         [self.table deselectAll:nil];
     [clip scrollToPoint:[clip constrainBoundsRect:NSMakeRect(origin.x, origin.y, clip.bounds.size.width,
                                                             clip.bounds.size.height)].origin];
-    self.subtotal.stringValue = self.search.stringValue.length || self.hide.state
+    self.subtotal.stringValue = ![self.lastRows containsString:@"\t"] ? (self.lastRows.length ? self.lastRows : @"等待采样…")
+        : self.search.stringValue.length || self.hide.state
         ? [NSString stringWithFormat:@"筛选结果小计 · %lu 项    ↓ %@    ↑ %@    总计 %@",
            (unsigned long)self.rows.count, amount(down), amount(up), amount(down + up)]
         : @"约每 3 秒更新。双击应用查看归并进程或设置带宽提醒。短时进程可能漏计。";
@@ -422,7 +423,7 @@ static void divider(NSView *v, int y) {
     NSArray *points = series[self.chosen ?: @""] ?: @[];
     self.detail.points = points;
     NSArray *last = points.lastObject;
-    self.detail.summary = last ? [NSString stringWithFormat:@"↓ %@/s\n↑ %@/s", amount([last[0] doubleValue]),
+    self.detail.summary = last && [last[0] doubleValue] < 0 ? @"等待有效采样…" : last ? [NSString stringWithFormat:@"↓ %@/s\n↑ %@/s", amount([last[0] doubleValue]),
                                                             amount([last[1] doubleValue])]
                                : @"点击应用行查看曲线";
     self.detail.caption = self.chosen ? [NSString stringWithFormat:@"%@ · 最近 %lu 个样本", self.chosen,
@@ -481,7 +482,8 @@ static void divider(NSView *v, int y) {
         @"应用", @"下载速度", @"上传速度", @"累计下载（字节）", @"累计上传（字节）", @"总计（字节）"
     ]];
     for (NSArray *a in self.rows)
-        [lines addObject:@[ a[0], a[1], a[2], a[8], a[9], a[10] ]];
+        if ([self.lastRows containsString:@"\t"] && ![a[0] isEqual:@"等待活跃应用…"])
+            [lines addObject:@[ a[0], a[1], a[2], a[8], a[9], a[10] ]];
     exportRows(self.apps, lines);
 }
 - (void)defaultOrder:(id)sender {
@@ -594,6 +596,7 @@ static void divider(NSView *v, int y) {
 }
 @end
 #import "dashboard.h"
+#import "benchmark.h"
 void setupUI(NSStatusItem *item) {
     startRecords();
     ui = [FluxoraUI new];
@@ -633,12 +636,19 @@ void clearSamples(void) {
     [ui updatePlot];
 }
 void attachPlot(NSMenuItem *row) { row.view = ui.plot; }
-int options(void) { return [prefs() boolForKey:@"bits"] + 2 * [prefs() boolForKey:@"pauseApps"]; }
+int options(void) { return [prefs() boolForKey:@"bits"] + 2 * [prefs() boolForKey:@"pauseApps"] + 4 * tools.offline; }
 void refreshUI(NSStatusItem *item, NSString *title, const double *data, int count, NSString *rows,
                uint64_t down, uint64_t up) {
     BOOL single = [prefs() boolForKey:@"single"];
     NSArray *parts = [title componentsSeparatedByString:@"\n"];
     static unsigned ticks;
+    if (benchmarking) {
+        static double previous;
+        double now = NSProcessInfo.processInfo.systemUptime;
+        if (previous)
+            maxTick = MAX(maxTick, now - previous);
+        previous = now;
+    }
     if (ticks % 60 == 0)
         [sidebar maintenance];
     if (ticks % 5 == 0) {
@@ -653,7 +663,17 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
         for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
             if (!app.bundleURL || app.activationPolicy == NSApplicationActivationPolicyProhibited)
                 continue;
-            NSImage *icon = app.icon;
+            static NSCache *cache;
+            if (!cache) {
+                cache = [NSCache new];
+                cache.countLimit = 128;
+            }
+            NSImage *icon = [cache objectForKey:app.bundleURL];
+            if (!icon) {
+                icon = app.icon;
+                if (icon)
+                    [cache setObject:icon forKey:app.bundleURL];
+            }
             if (!icon)
                 continue;
             for (NSString *name in @[
@@ -738,9 +758,9 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
     ui.plot.points = points;
     ui.plot.summary = title;
     ui.plot.needsDisplay = YES;
-    if (checking || pageVisible(0) || pageVisible(1))
+    if ((checking && !benchmarking) || pageVisible(0) || pageVisible(1))
         [ui loadRows:rows];
-    if (checking || pageVisible(0))
+    if ((checking && !benchmarking) || pageVisible(0))
         [dashboard update:parts down:down up:up];
     if (pageVisible(1))
         [ui updatePlot];

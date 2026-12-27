@@ -1,6 +1,7 @@
 #import <sqlite3.h>
 static sqlite3 *db;
-static BOOL checking;
+static BOOL checking, benchmarking;
+static double maxTick;
 static NSString *dbPath, *dbError;
 static NSMutableDictionary<NSString *, NSMutableArray *> *series;
 static NSMutableDictionary *streak;
@@ -56,6 +57,7 @@ static NSArray *query(NSString *sql, NSArray *args) {
 }
 static void startRecords(void) {
     checking = [NSProcessInfo.processInfo.arguments containsObject:@"--check"];
+    benchmarking = checking && [NSProcessInfo.processInfo.arguments containsObject:@"--benchmark"];
     series = [NSMutableDictionary dictionary];
     streak = [NSMutableDictionary dictionary];
     lastWarning = [NSMutableDictionary dictionary];
@@ -69,6 +71,8 @@ static void startRecords(void) {
                                                  }
                                                       error:nil];
     dbPath = checking ? @":memory:" : [folder stringByAppendingPathComponent:@"Fluxora.sqlite3"];
+    if (benchmarking)
+        dbPath = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     if (sqlite3_open(dbPath.fileSystemRepresentation, &db) != SQLITE_OK) {
         dbError = @"无法打开数据库";
         sqlite3_close(db);
@@ -132,6 +136,14 @@ static double threshold(void) {
     return [@[ @10, @1, @5, @20, @50, @100 ][i >= 0 && i < 6 ? i : 0] doubleValue];
 }
 void recordApps(NSString *text, double dt) {
+    if (dt <= 0) {
+        [streak removeAllObjects];
+        for (NSMutableArray *samples in series.allValues) {
+            [samples addObject:@[ @(-1), @(-1) ]];
+            if (samples.count > 60)
+                [samples removeObjectAtIndex:0];
+        }
+    }
     NSString *today = day(NSDate.date);
     BOOL save = ![prefs() boolForKey:@"private"];
     if (save)
@@ -150,6 +162,8 @@ void recordApps(NSString *text, double dt) {
         uint64_t d = [a[6] longLongValue], u = [a[7] longLongValue];
         if (save && (d || u))
             saveDelta(today, name, d, u);
+        if (dt <= 0)
+            continue;
         NSMutableArray *samples = series[name];
         if (!samples)
             series[name] = samples = [NSMutableArray array];
@@ -373,11 +387,29 @@ static Records *records;
             @"SELECT %@,sum(down),sum(up) FROM %@ AND day BETWEEN ? AND ? GROUP BY 1 ORDER BY 1 DESC LIMIT 60",
             bucket, source];
         NSArray *samples = query(trend, args);
-        for (NSArray *row in samples.reverseObjectEnumerator)
-            [points addObject:@[ row[1], row[2] ]];
+        // 按本地日期标签排列，保留没有数据的小时或日期。夏令时重复小时合并在同一格。
+        NSDateFormatter *axis = [NSDateFormatter new];
+        axis.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        axis.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        axis.dateFormat = hourly ? @"yyyy-MM-dd HH:mm" : @"yyyy-MM-dd";
+        double step = hourly ? 3600 : 86400;
+        NSMutableDictionary *values = [NSMutableDictionary dictionary];
+        for (NSArray *row in samples)
+            values[row[0]] = @[ row[1], row[2] ];
+        NSDate *first = samples.count ? [axis dateFromString:samples.lastObject[0]] : nil;
+        NSDate *last = samples.count ? [axis dateFromString:samples.firstObject[0]] : nil;
+        NSInteger missing = 0;
+        NSString *begin = nil;
+        for (NSDate *t = last; first && t && [t compare:first] != NSOrderedAscending && points.count < 60;
+             t = [t dateByAddingTimeInterval:-step]) {
+            begin = [axis stringFromDate:t];
+            if (!values[begin])
+                missing++;
+            [points insertObject:values[begin] ?: @[ @(-1), @(-1) ] atIndex:0];
+        }
         self.plot.summary = hourly ? @"↓ 每小时下载\n↑ 每小时上传" : @"↓ 每日下载\n↑ 每日上传";
-        self.plot.caption = samples.count ? [NSString stringWithFormat:@"%@ 至 %@ · 最近 %lu 个有记录的%@，无记录时段略过",
-            samples.lastObject[0], samples.firstObject[0], (unsigned long)samples.count, hourly ? @"小时" : @"日期"]
+        self.plot.caption = begin ? [NSString stringWithFormat:@"曲线 %@ 至 %@ · %ld 个%@无记录 · 表格及导出覆盖所选范围",
+            begin, samples.firstObject[0], (long)missing, hourly ? @"小时" : @"日期"]
             : hourly ? @"旧版汇总不含小时明细" : @"所选范围没有样本";
         if (r <= 3) {
             NSCalendarUnit unit = r == 3 ? NSCalendarUnitMonth : NSCalendarUnitDay;

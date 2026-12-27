@@ -81,7 +81,7 @@ static double pingTime(NSString *s) {
 @property NSButton *run, *monitor;
 @property NSTextView *output;
 @property NSMutableArray *samples;
-@property BOOL pending, reading;
+@property BOOL pending, reading, offline;
 @property NSString *target;
 @property nw_path_monitor_t path;
 @end
@@ -126,6 +126,7 @@ static FluxoraTools *tools;
         __block NSDate *lost = nil;
         nw_path_monitor_set_update_handler(self.path, ^(nw_path_t path) {
             BOOL up = nw_path_get_status(path) == nw_path_status_satisfied;
+            self.offline = !up;
             if (last != -1 && last != up) {
                 if (!up)
                     lost = NSDate.date;
