@@ -50,10 +50,27 @@ int main(int argc, char **argv) {
             demoTraffic[i * 2] = 1e6 * (1.2 + sin(i * 0.3) + 0.4 * cos(i * 0.7));
             demoTraffic[i * 2 + 1] = 1e5 * (2 + cos(i * 0.45));
         }
-        chooseInterface(@"en0\nen1");
-        [dashboard.adapter selectItemAtIndex:1];
-        NSCAssert(!strcmp(chooseInterface(@"en0\nen1"), "en0"), @"网卡切换失败");
-        [dashboard.adapter selectItemAtIndex:0];
+        [dashboard.window orderFrontRegardless];
+        NSString *adapters = @"en0\nen1\nutun0";
+        chooseInterface(adapters);
+        NSCAssert([dashboard.scope.stringValue containsString:@"en0、en1"] &&
+                  ![dashboard.scope.stringValue containsString:@"utun0"], @"自动汇总范围不正确");
+        for (int i = 0; i < 3; i++) {
+            [dashboard.adapter selectItemAtIndex:i == 2 ? 0 : 1];
+            [dashboard pick:nil];
+            NSCAssert(dashboard.window.attachedSheet, @"网卡切换缺少确认");
+            NSCAssert(!strcmp(chooseInterface(adapters), i == 2 ? "en0" : ""), @"确认前范围被修改");
+            [dashboard.window endSheet:dashboard.window.attachedSheet
+                            returnCode:i ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+            NSCAssert(!strcmp(chooseInterface(adapters), i == 1 ? "en0" : ""), @"确认或取消结果错误");
+            if (i == 1) {
+                NSCAssert(!strcmp(chooseInterface(@"en1"), "en0") &&
+                          [dashboard.scope.stringValue containsString:@"离线"], @"离线网卡选择丢失");
+                chooseInterface(adapters);
+                NSCAssert(![dashboard.scope.stringValue containsString:@"离线"], @"重连提示未恢复");
+            }
+        }
         refreshUI(item, @"↓ 1.9 MB/s\n↑ 210 KB/s", demoTraffic, 60, demo, 183000000, 14000000);
         snap(dashboard.window, @"dist/overview.png");
         [dashboard apps:nil];

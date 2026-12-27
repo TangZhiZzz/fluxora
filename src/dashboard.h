@@ -9,7 +9,7 @@
 @property NSArray<NSTextField *> *names, *rates;
 @property NSArray<NSImageView *> *icons;
 @property FluxoraPlot *chart;
-@property NSTextField *state;
+@property NSTextField *state, *scope;
 @property BOOL reset;
 @property(copy) NSString *selectedName;
 @end
@@ -71,8 +71,10 @@ static BOOL pageVisible(int page) {
     self.names = names;
     self.icons = icons;
     self.rates = rates;
-    label(v, NSMakeRect(27, 16, 570, 21), @"网卡筛选只影响上方的数据，应用统计包含所有网卡。", 12).textColor =
-        NSColor.secondaryLabelColor;
+    self.selectedName = @"";
+    self.scope = label(v, NSMakeRect(27, 16, 665, 21), @"正在读取网卡…", 12);
+    self.scope.textColor = NSColor.secondaryLabelColor;
+    self.scope.lineBreakMode = NSLineBreakByTruncatingTail;
     button(v, @"系统网络设置…", 705, 11, 155, self, @selector(network:));
     return v;
 }
@@ -83,8 +85,45 @@ static BOOL pageVisible(int page) {
 - (void)apps:(id)sender {
     showPanelImpl(10);
 }
+- (void)refreshScope {
+    NSString *name = self.selectedName;
+    if (name.length) {
+        if (![self.interfaces containsObject:name])
+            name = [name stringByAppendingString:@"（离线）"];
+    } else {
+        NSArray *active = [self.interfaces filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'en'"]];
+        name = active.count ? [active componentsJoinedByString:@"、"] : @"暂无可用的 en* 网卡";
+    }
+    self.scope.stringValue = [NSString stringWithFormat:@"本次网卡统计范围：%@　·　应用统计包含所有网卡", name];
+    self.scope.toolTip = self.scope.stringValue;
+}
 - (void)pick:(id)sender {
-    [self.window makeFirstResponder:nil];
+    NSString *next = self.adapter.indexOfSelectedItem > 0 ? self.adapter.titleOfSelectedItem : @"";
+    if ([next isEqual:self.selectedName])
+        return;
+    // 等待确认时，采样和界面都保持原范围。
+    if (self.selectedName.length)
+        [self.adapter selectItemWithTitle:self.selectedName];
+    else
+        [self.adapter selectItemAtIndex:0];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"切换到%@？", next.length ? next : @"自动汇总 (en*)"];
+    alert.informativeText = @"切换后，本次网卡流量从零开始，实时曲线重新绘制。应用统计和已保存的历史记录会保留。";
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:@"切换"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (result != NSAlertSecondButtonReturn)
+            return;
+        self.selectedName = next;
+        if (next.length) {
+            if (![self.interfaces containsObject:next])
+                [self.adapter addItemWithTitle:next];
+            [self.adapter selectItemWithTitle:next];
+        } else {
+            [self.adapter selectItemAtIndex:0];
+        }
+        self.interfaces = nil;
+    }];
 }
 - (void)confirm:(id)sender {
     NSAlert *alert = [NSAlert new];
@@ -264,7 +303,7 @@ BOOL consumeClear(void) {
 const char *chooseInterface(NSString *interfaces) {
     NSArray *names = interfaces.length ? [interfaces componentsSeparatedByString:@"\n"] : @[];
     NSPopUpButton *popup = dashboard.adapter;
-    NSString *selected = popup.indexOfSelectedItem > 0 ? popup.titleOfSelectedItem : @"";
+    NSString *selected = dashboard.selectedName;
     if (![dashboard.interfaces isEqual:names]) {
         dashboard.interfaces = names;
         [popup removeAllItems];
@@ -275,7 +314,7 @@ const char *chooseInterface(NSString *interfaces) {
                 [popup addItemWithTitle:selected];
             [popup selectItemWithTitle:selected];
         }
+        [dashboard refreshScope];
     }
-    dashboard.selectedName = selected;
     return dashboard.selectedName.UTF8String;
 }
