@@ -100,3 +100,38 @@ fn units() {
     assert_eq!(amount(1500000.), "1.5 MB");
     assert_eq!(amount(0.), "0 B");
 }
+
+// 计数器异常或网卡集合变化时仍保留能核对的增量，不据此推算瞬时速率。
+pub fn sample(prev: &Map, now: &Map, selected: &str, seconds: f64) -> ([u64; 2], Option<[f64; 2]>) {
+    let diff = delta(prev, now, selected);
+    let included = |name: &&String| {
+        if selected.is_empty() {
+            name.starts_with("en")
+        } else {
+            name.as_str() == selected
+        }
+    };
+    let mut keys = now.keys().filter(included).peekable();
+    let valid = (0.25..=3.).contains(&seconds)
+        && keys.peek().is_some()
+        && keys.clone().eq(prev.keys().filter(included))
+        && keys.all(|k| now[k][0] >= prev[k][0] && now[k][1] >= prev[k][1]);
+    (diff, valid.then(|| diff.map(|n| n as f64 / seconds)))
+}
+
+#[test]
+fn gaps_and_recovery() {
+    let a = Map::from([("en0".into(), [10, 20])]);
+    let mut b = Map::from([("en0".into(), [20, 30])]);
+    for seconds in [0., 0.01, 3600.] {
+        assert_eq!(sample(&a, &b, "", seconds), ([10, 10], None));
+    }
+    assert_eq!(sample(&b, &b, "", 1.), ([0, 0], Some([0., 0.])));
+    assert_eq!(sample(&a, &b, "", 2.), ([10, 10], Some([5., 5.])));
+    assert_eq!(sample(&b, &a, "", 1.), ([0, 0], None));
+    b.insert("en1".into(), [700, 800]);
+    assert_eq!(sample(&a, &b, "", 1.), ([10, 10], None));
+    assert_eq!(sample(&a, &b, "en0", 1.).1, Some([10., 10.]));
+    assert_eq!(sample(&b, &a, "en1", 1.), ([0, 0], None));
+    assert_eq!(sample(&Map::new(), &a, "", 1.), ([0, 0], None));
+}

@@ -38,19 +38,31 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
         path.lineWidth = 2;
         path.lineJoinStyle = NSLineJoinStyleRound;
         NSInteger j = 0;
+        BOOL connected = NO;
         for (NSArray *v in self.points) {
+            if ([v[i] doubleValue] < 0) {
+                if (i == 0) {
+                    [NSColor.tertiaryLabelColor setFill];
+                    NSRectFill(NSMakeRect(18 + w * (60. - self.points.count + j) / 59., 26, 2, 7));
+                }
+                connected = NO;
+                j++;
+                continue;
+            }
             NSPoint pt =
                 NSMakePoint(18 + w * (self.caption ? (double)j / MAX(1., (double)self.points.count - 1)
                                                    : (60. - self.points.count + j) / 59.),
                             26 + h * [v[i] doubleValue] / peak);
-            if (j++)
+            j++;
+            if (connected)
                 [path lineToPoint:pt];
             else
                 [path moveToPoint:pt];
+            connected = YES;
         }
         [ink(i) setStroke];
         [path stroke];
-        if (self.points.count == 1) {
+        if (self.points.count == 1 && connected) {
             [ink(i) setFill];
             NSPoint p = path.currentPoint;
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x - 3, p.y - 3, 6, 6)] fill];
@@ -60,7 +72,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
         NSFontAttributeName : [NSFont systemFontOfSize:11],
         NSForegroundColorAttributeName : NSColor.secondaryLabelColor
     };
-    [(self.caption ?: @"−60 秒") drawAtPoint:NSMakePoint(18, 5) withAttributes:small];
+    [(self.caption ?: @"最近 60 次采样 · 灰标为缺口") drawAtPoint:NSMakePoint(18, 5) withAttributes:small];
     [(self.caption ? @"" : @"现在") drawAtPoint:NSMakePoint(w - 6, 5) withAttributes:small];
     NSArray *titles = [self.summary componentsSeparatedByString:@"\n"];
     for (int i = 0; i < MIN(2, titles.count); i++)
@@ -87,6 +99,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 @property NSButton *hide;
 @property FluxoraPlot *detail;
 @property NSString *chosen;
+@property NSTextField *subtotal;
 @property NSDictionary *icons;
 @property double bandwidth;
 @property NSTextField *hint;
@@ -362,7 +375,28 @@ static void divider(NSView *v, int y) {
             return [a[0] localizedStandardCompare:b[0]];
         return asc ? r : -r;
     }];
+    NSClipView *clip = self.table.enclosingScrollView.contentView;
+    NSPoint origin = clip.bounds.origin;
     [self.table reloadData];
+    NSInteger match = NSNotFound;
+    uint64_t down = 0, up = 0;
+    for (NSInteger i = 0; i < self.rows.count; i++) {
+        NSArray *row = self.rows[i];
+        if ([self.chosen isEqual:row[0]])
+            match = i;
+        down += [row[8] longLongValue];
+        up += [row[9] longLongValue];
+    }
+    if (match != NSNotFound)
+        [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:match] byExtendingSelection:NO];
+    else
+        [self.table deselectAll:nil];
+    [clip scrollToPoint:[clip constrainBoundsRect:NSMakeRect(origin.x, origin.y, clip.bounds.size.width,
+                                                            clip.bounds.size.height)].origin];
+    self.subtotal.stringValue = self.search.stringValue.length || self.hide.state
+        ? [NSString stringWithFormat:@"筛选结果小计 · %lu 项    ↓ %@    ↑ %@    总计 %@",
+           (unsigned long)self.rows.count, amount(down), amount(up), amount(down + up)]
+        : @"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。";
     [self updatePlot];
 }
 - (void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)previous {
@@ -418,7 +452,7 @@ static void divider(NSView *v, int y) {
     }
     for (int i = 0; i < 6; i++) {
         NSTextField *f = self.footer[i];
-        f.stringValue = i == 0 ? [NSString stringWithFormat:@"合计 · %lu 项", (unsigned long)entries.count]
+        f.stringValue = i == 0 ? [NSString stringWithFormat:@"全部合计 · %lu 项", (unsigned long)entries.count]
                         : sum  ? sum[i]
                                : @"—";
         f.toolTip = f.stringValue;
@@ -488,9 +522,9 @@ static void divider(NSView *v, int y) {
     self.table.usesAlternatingRowBackgroundColors = YES;
     scroll.documentView = self.table;
     [v addSubview:scroll];
-    label(v, NSMakeRect(18, 13, 745, 20),
-          @"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。", 12)
-        .textColor = NSColor.secondaryLabelColor;
+    self.subtotal = label(v, NSMakeRect(18, 13, 745, 20),
+          @"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。", 12);
+    self.subtotal.textColor = NSColor.secondaryLabelColor;
 }
 @end
 
@@ -553,7 +587,9 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
         if (pageVisible(4))
             [tools details:nil];
     }
-    if (ticks % 15 == 0) {
+    static unsigned nextIcons;
+    if ((pageVisible(0) || pageVisible(1)) && ticks >= nextIcons) {
+        nextIcons = ticks + 15;
         NSMutableDictionary *icons = [NSMutableDictionary dictionary];
         for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
             if (!app.bundleURL || app.activationPolicy == NSApplicationActivationPolicyProhibited)
@@ -568,12 +604,14 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
                 if (name.length)
                     icons[name] = icon;
         }
-        ui.icons = icons;
-        if (pageVisible(1))
-            [ui sortTraffic];
-        if (pageVisible(2))
-            [records refresh:nil];
+        if (![icons isEqual:ui.icons]) {
+            ui.icons = icons;
+            if (pageVisible(1))
+                [ui sortTraffic];
+        }
     }
+    if (ticks % 15 == 0 && pageVisible(2))
+        [records refresh:nil];
     if (!checking && [prefs() boolForKey:@"autoCheck"] && ticks % 300 == 0 &&
         NSDate.date.timeIntervalSince1970 - [prefs() doubleForKey:@"lastCheck"] >= 86400)
         [sidebar checkNow:nil];
@@ -641,8 +679,10 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
     ui.plot.points = points;
     ui.plot.summary = title;
     ui.plot.needsDisplay = YES;
-    [ui loadRows:rows];
-    [dashboard update:parts down:down up:up];
+    if (checking || pageVisible(0) || pageVisible(1))
+        [ui loadRows:rows];
+    if (checking || pageVisible(0))
+        [dashboard update:parts down:down up:up];
     if (pageVisible(1))
         [ui updatePlot];
 }

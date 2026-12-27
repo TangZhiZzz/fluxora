@@ -19,7 +19,7 @@ use objc2::{
     sel,
 };
 use objc2_foundation::NSString;
-use std::{cell::RefCell, ffi::CStr, time::Instant};
+use std::{cell::RefCell, ffi::CStr, time::SystemTime};
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSRunLoopCommonModes: *const NSString;
@@ -29,7 +29,7 @@ type Obj = *mut AnyObject;
 struct Monitor {
     item: Obj,
     prev: net::Map,
-    last: Option<Instant>,
+    last: Option<SystemTime>,
     selected: String,
     total: [u64; 2],
     history: Vec<[f64; 2]>,
@@ -82,7 +82,7 @@ impl Monitor {
             self.apps = apps::Apps::default();
             self.apps.rows = "统计已暂停".into();
         }
-        let now = Instant::now();
+        let now = SystemTime::now();
         let title = if let Ok(map) = net::snapshot() {
             let names = map
                 .keys()
@@ -99,8 +99,9 @@ impl Monitor {
             let dt = self
                 .last
                 .replace(now)
-                .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
-            let diff = net::delta(&self.prev, &map, &self.selected);
+                .and_then(|t| now.duration_since(t).ok())
+                .map_or(0., |d| d.as_secs_f64());
+            let (diff, rates) = net::sample(&self.prev, &map, &self.selected, dt);
             unsafe {
                 recordNetwork(diff[0], diff[1]);
             }
@@ -108,23 +109,28 @@ impl Monitor {
             for (total, d) in self.total.iter_mut().zip(diff) {
                 *total += d
             }
-            let rates = diff.map(|x| x as f64 / dt);
-            self.history.push(rates);
-            if self.history.len() > 60 {
-                self.history.remove(0);
-            }
-            if !self.selected.is_empty() && !self.prev.contains_key(&self.selected) {
+            self.history.push(rates.unwrap_or([-1.; 2]));
+            if self.selected.is_empty() && !self.prev.keys().any(|n| n.starts_with("en")) {
+                "暂无可用网卡".into()
+            } else if !self.selected.is_empty() && !self.prev.contains_key(&self.selected) {
                 format!("{} 离线", self.selected)
-            } else {
+            } else if let Some(rates) = rates {
                 format!(
                     "↓ {}\n↑ {}",
                     speed(rates[0], self.bits),
                     speed(rates[1], self.bits)
                 )
+            } else {
+                "建立采样基线".into()
             }
         } else {
+            self.last = None;
+            self.history.push([-1.; 2]);
             "网络采样失败".into()
         };
+        if self.history.len() > 60 {
+            self.history.remove(0);
+        }
         unsafe {
             refreshUI(
                 self.item,
