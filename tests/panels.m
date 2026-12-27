@@ -151,6 +151,18 @@ int main(int argc, char **argv) {
         [records.kind selectItemAtIndex:6];
         [records refresh:nil];
         NSCAssert(records.rows.count == 1 && [records.rows[0][4] intValue] == 2, @"节点汇总异常");
+        s.address.stringValue = [NSString stringWithFormat:@"%@/redirect %@/slow %@/timeout", url, url, url];
+        [s run:nil];
+        limit = [NSDate dateWithTimeIntervalSinceNow:18];
+        while (s.task && limit.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        NSCAssert(!s.task && s.successCount == 1, @"异常节点未正确处理");
+        [records refresh:nil];
+        NSCAssert([records.rows[0][3] isEqual:@"60.00%"], @"测速成功率错误");
+        [records.kind selectItemAtIndex:7];
+        [records refresh:nil];
+        NSCAssert([records.rows[0][4] isEqual:@"超时"] && [records.rows[2][4] isEqual:@"HTTP 302"],
+                  @"失败原因错误");
         event(@"探测", @"解析失败", -1, 100);
         [records.kind selectItemAtIndex:5];
         [records refresh:nil];
@@ -158,6 +170,8 @@ int main(int argc, char **argv) {
         NSCAssert(!dbError, @"SQLite 异常");
         NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流光" ] ]);
         NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");
+        updateSources(@"示例 B\tApp.123\n示例 B\tHelper.456\n");
+        NSCAssert([ui.sources[@"示例 B"] count] == 2, @"辅助进程列表错误");
         NSData *snapshot = historyBackup();
         NSCAssert(snapshot.length && !restoreHistory([NSData data]), @"非法备份未拒绝");
         NSCAssert(pruneHistory(1, YES) == 1 && pruneHistory(1, NO) == 1, @"清理预览与删除不一致");
