@@ -256,8 +256,8 @@ static void showPanelImpl(int tag);
     self.quotaLabel.stringValue = quotaStatus(![prefs() boolForKey:@"private"]);
 }
 - (void)install {
-    NSArray *titles = @[ @"通用", @"外观", @"监控与提醒", @"数据管理", @"关于", @"流量额度" ];
-    NSArray *icons = @[ @"gearshape", @"paintbrush", @"bell", @"externaldrive", @"info.circle", @"gauge.medium" ];
+    NSArray *titles = @[ @"通用", @"外观", @"监控与提醒", @"流量额度", @"数据管理", @"关于" ];
+    NSArray *icons = @[ @"gearshape", @"paintbrush", @"bell", @"gauge.medium", @"externaldrive", @"info.circle" ];
     NSView *general = ui.settings.contentView;
     [ui.settings setContentView:[NSView new]];
     [ui.settings setContentSize:NSMakeSize(660, 566)];
@@ -331,6 +331,15 @@ static void showPanelImpl(int tag);
     [self link:v title:@"打开网络工具" y:100 tag:12];
     [self flag:v key:@"quiet" name:@"夜间静音（22:00 至次日 08:00）" y:45];
     v = pages[3];
+    [self option:v key:@"quota" name:@"月度额度" y:444 list:@[ @"关闭", @"10 GB", @"30 GB", @"50 GB", @"100 GB", @"200 GB", @"500 GB", @"1 TB" ]];
+    NSMutableArray *days = [NSMutableArray array];
+    for (int i = 1; i <= 28; i++)
+        [days addObject:[NSString stringWithFormat:@"每月 %d 日", i]];
+    [self option:v key:@"cycle" name:@"账期开始日" y:390 list:days];
+    [self option:v key:@"quotaPercent" name:@"提醒阈值" y:336 list:@[ @"80%", @"90%", @"100%" ]];
+    self.quotaLabel = label(v, NSMakeRect(36, 256, 444, 38), @"", 16);
+    [self describe:v text:@"按本机已保存的全部网卡历史估算，每分钟检查一次。停用历史或删除记录会影响估算，实际用量以运营商为准。" y:160];
+    v = pages[4];
     [self flag:v key:@"private" name:@"暂停保存历史（保留已有记录）" y:450];
     [self describe:v
               text:@"SQLite 数据库仅存放在本机，默认保留至手动删除。按日保存网卡与应用流量，不记录访问内容。"
@@ -349,15 +358,6 @@ static void showPanelImpl(int tag);
         [keep itemAtIndex:i].tag = [@[ @0, @30, @90, @365 ][i] integerValue];
     [keep selectItemWithTag:[prefs() integerForKey:@"retention"]];
     v = pages[5];
-    [self option:v key:@"quota" name:@"月度额度" y:444 list:@[ @"关闭", @"10 GB", @"30 GB", @"50 GB", @"100 GB", @"200 GB", @"500 GB", @"1 TB" ]];
-    NSMutableArray *days = [NSMutableArray array];
-    for (int i = 1; i <= 28; i++)
-        [days addObject:[NSString stringWithFormat:@"每月 %d 日", i]];
-    [self option:v key:@"cycle" name:@"账期开始日" y:390 list:days];
-    [self option:v key:@"quotaPercent" name:@"提醒阈值" y:336 list:@[ @"80%", @"90%", @"100%" ]];
-    self.quotaLabel = label(v, NSMakeRect(36, 256, 444, 38), @"", 16);
-    [self describe:v text:@"按本机已保存的全部网卡历史估算，每分钟检查一次。停用历史或删除记录会影响估算，实际用量以运营商为准。" y:160];
-    v = pages[4];
     label(v, NSMakeRect(25, 425, 420, 37), [@"Fluxora  " stringByAppendingString:version()], 24);
     [self flag:v key:@"autoCheck" name:@"每天自动检查 GitHub Release" y:364];
     self.check = button(v, @"检查更新", 20, 304, 140, self, @selector(checkNow:));

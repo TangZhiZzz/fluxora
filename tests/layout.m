@@ -31,6 +31,19 @@ int main(void) {
         NSCAssert([NSProcessInfo.processInfo.arguments containsObject:@"--check"], @"仅允许使用测试数据库");
         NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:100];
         setupUI(item);
+        NSArray *titles = @[ @"通用", @"外观", @"监控与提醒", @"流量额度", @"数据管理", @"关于" ];
+        NSCAssert([titles isEqual:[sidebar.buttons valueForKey:@"title"]], @"设置顺序异常");
+        for (NSButton *entry in sidebar.buttons) {
+            [sidebar select:entry];
+            NSView *page = sidebar.pages[entry.tag];
+            NSCAssert(!page.hidden, @"当前页面未显示");
+            if (entry.tag)
+                NSCAssert([[page.subviews.firstObject stringValue] isEqual:entry.title], @"侧栏与页面标题不符");
+        }
+        NSCAssert([sidebar.quotaLabel isDescendantOf:sidebar.pages[3]] &&
+                  [sidebar.storage isDescendantOf:sidebar.pages[4]] &&
+                  [sidebar.check isDescendantOf:sidebar.pages.lastObject], @"设置内容与选项错位");
+        [sidebar select:sidebar.buttons.firstObject];
         NSWindow *main = dashboard.window, *settings = ui.settings;
         NSString *name = [@"很长的示例应用名称" stringByPaddingToLength:110 withString:@" 示例进程" startingAtIndex:0];
         NSString *rows = [NSString stringWithFormat:
