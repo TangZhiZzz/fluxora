@@ -273,6 +273,17 @@ int main(int argc, char **argv) {
         query(@"INSERT INTO daily VALUES('2024-03-01','示例',123,456)", @[]);
         query(@"INSERT INTO daily VALUES('2024-03-01','其他',999,999)", @[]);
         [records refresh:nil];
+        query(@"INSERT INTO daily VALUES('2024-02-29','减少示例',900,100)", @[]);
+        query(@"INSERT INTO daily VALUES('2024-03-01','减少示例',400,100)", @[]);
+        [records.app selectItemAtIndex:0];
+        [records refresh:nil];
+        NSCAssert(!records.table.tableColumns[5].hidden && [records.rows[0][5] isEqual:@"无记录"] &&
+                  [records.rows[1][5] isEqual:@"持平"] && [records.rows[2][5] containsString:@"减少"] &&
+                  [records.exportData[3][8] longLongValue] == -500 &&
+                  [makeCSV(records.exportData) containsString:@"\"-500\""], @"应用增减与导出不一致");
+        snap(records.panel, @"dist/app-comparison.png");
+        NSCAssert(NSMaxX([records.table rectOfColumn:5]) <= records.table.enclosingScrollView.contentSize.width,
+                  @"应用变化列超出可见范围");
         [records.app selectItemWithTitle:@"示例"];
         [records refresh:nil];
         NSCAssert([records.comparisonText.stringValue containsString:@"持平"] &&

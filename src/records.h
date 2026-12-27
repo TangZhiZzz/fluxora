@@ -231,7 +231,7 @@ static NSString *makeCSV(NSArray *rows) {
         NSMutableArray *cells = [NSMutableArray array];
         for (id value in row) {
             NSString *s = [[value description] stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
-            if (s.length &&
+            if (![value isKindOfClass:NSNumber.class] && s.length &&
                 [s rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"=+-@\t\r"]]
                         .location == 0)
                 s = [@"'" stringByAppendingString:s];
@@ -327,10 +327,14 @@ static Records *records;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 18, 774, 276)];
     scroll.hasVerticalScroller = YES;
     self.table = [[NSTableView alloc] initWithFrame:scroll.bounds];
+    self.table.allowsColumnReordering = NO;
+    self.table.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
+    self.table.intercellSpacing = NSMakeSize(4, 2);
     self.table.headerView.frame = NSMakeRect(0, 0, 774, 26);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:@(i).stringValue];
-        c.width = i == 0 ? 210 : i == 1 ? 190 : 106;
+        c.width = i == 0 ? 210 : i == 1 ? 190 : i == 5 ? 185 : 106;
+        c.hidden = i == 5;
         [self.table addTableColumn:c];
     }
     self.table.delegate = self;
@@ -345,7 +349,11 @@ static Records *records;
     return self.rows.count;
 }
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
-    NSTextField *f = [NSTextField labelWithString:self.rows[r][c.identifier.integerValue]];
+    NSInteger index = c.identifier.integerValue;
+    if (index >= [self.rows[r] count])
+        return nil;
+    NSTextField *f = [NSTextField labelWithString:self.rows[r][index]];
+    f.lineBreakMode = NSLineBreakByTruncatingTail;
     f.toolTip = f.stringValue;
     return f;
 }
@@ -394,6 +402,7 @@ static Records *records;
     CGFloat offset = showComparison ? 34 : 0;
     [self.plot setFrameOrigin:NSMakePoint(0, 302 - offset)];
     [self.table.enclosingScrollView setFrameSize:NSMakeSize(774, 276 - offset)];
+    BOOL perApp = NO;
     if (usage) {
         BOOL apps = k == 1, hourly = k == 4;
         NSPopUpButton *filter = apps ? self.app : self.scope;
@@ -427,13 +436,36 @@ static Records *records;
             column, source, ordering];
         NSArray *args = @[ selected, selected, left, right ];
         NSArray *rows = query(sql, args);
+        ComparisonMode mode = self.comparison.indexOfSelectedItem;
+        if (mode == CompareAuto)
+            mode = r == 4 ? ComparePrevious : r == 3 ? CompareMonth : CompareWeek;
+        NSArray *dates = showComparison ? comparisonDates(cal, a, b, mode) : nil;
+        perApp = dates && apps && !selected.length;
+        NSMutableDictionary *baseline = [NSMutableDictionary dictionary];
+        if (perApp) {
+            for (NSArray *prior in query(@"SELECT name,sum(down+up) FROM daily WHERE name<>'' AND "
+                                          @"day BETWEEN ? AND ? GROUP BY name", @[ day(dates[0]), day(dates[1]) ]))
+                baseline[prior[0]] = prior[1];
+        }
         self.headers = @[ apps && !selected.length ? @"应用 / 进程" : hourly ? @"小时" : @"日期",
                           @"下载", @"上传", @"总计", @"占比" ];
         NSMutableArray *raw = [NSMutableArray arrayWithObject:@[
             self.headers[0], @"下载（字节）", @"上传（字节）", @"总计（字节）", @"统计范围" ]];
-        for (NSArray *row in rows)
-            [raw addObject:@[ row[0], row[1], row[2],
-                @([row[1] longLongValue] + [row[2] longLongValue]).stringValue, filter.titleOfSelectedItem ]];
+        if (perApp) {
+            self.headers = [self.headers arrayByAddingObject:@"较对比期"];
+            raw[0] = [raw[0] arrayByAddingObjectsFromArray:@[
+                @"对比开始", @"对比结束", @"对比期总计（字节）", @"增减（字节）" ]];
+        }
+        for (NSArray *row in rows) {
+            long long total = [row[1] longLongValue] + [row[2] longLongValue];
+            NSMutableArray *fields = [@[ row[0], row[1], row[2], @(total).stringValue, filter.titleOfSelectedItem ] mutableCopy];
+            if (perApp) {
+                NSString *before = baseline[row[0]];
+                [fields addObjectsFromArray:@[ day(dates[0]), day(dates[1]), before ?: @"",
+                    before ? (id)@(total - before.longLongValue) : @"" ]];
+            }
+            [raw addObject:fields];
+        }
         self.exportData = raw;
         double d = 0, u = 0;
         for (NSArray *row in rows) {
@@ -442,10 +474,13 @@ static Records *records;
         }
         for (NSArray *row in rows) {
             double x = [row[1] doubleValue], y = [row[2] doubleValue];
-            [data addObject:@[
-                row[0], amount(x), amount(y), amount(x + y),
-                [NSString stringWithFormat:@"%.1f%%", 100 * (x + y) / MAX(1, d + u)]
-            ]];
+            NSArray *cells = @[ row[0], amount(x), amount(y), amount(x + y),
+                [NSString stringWithFormat:@"%.1f%%", 100 * (x + y) / MAX(1, d + u)] ];
+            if (perApp) {
+                NSString *before = baseline[row[0]];
+                cells = [cells arrayByAddingObject:before ? usageChange(x + y, before.doubleValue) : @"无记录"];
+            }
+            [data addObject:cells];
         }
         self.summary.stringValue =
             [NSString stringWithFormat:@"总计 %@     ↓ %@     ↑ %@", amount(d + u), amount(d), amount(u)];
@@ -477,10 +512,6 @@ static Records *records;
         self.plot.caption = begin ? [NSString stringWithFormat:@"曲线 %@ 至 %@ · %ld 个%@无记录 · 表格及导出覆盖所选范围",
             begin, samples.firstObject[0], (long)missing, hourly ? @"小时" : @"日期"]
             : hourly ? @"旧版汇总不含小时明细" : @"所选范围没有样本";
-        ComparisonMode mode = self.comparison.indexOfSelectedItem;
-        if (mode == CompareAuto)
-            mode = r == 4 ? ComparePrevious : r == 3 ? CompareMonth : CompareWeek;
-        NSArray *dates = showComparison ? comparisonDates(cal, a, b, mode) : nil;
         if (dates && rows.count) {
             NSString *from = day(dates[0]), *to = day(dates[1]);
             NSString *compare = [NSString stringWithFormat:
@@ -564,8 +595,14 @@ static Records *records;
         self.plot.caption = k == 3 ? @"网络路径变化见下表" : @"所选范围内最近 60 个有效样本";
     self.plot.points = points;
     self.plot.needsDisplay = YES;
+    self.table.tableColumns[5].hidden = !perApp;
+    self.table.tableColumns[0].width = perApp ? 165 : 210;
+    self.table.tableColumns[1].width = perApp ? 98 : 190;
+    self.table.tableColumns[2].width = perApp ? 98 : 106;
+    self.table.tableColumns[3].width = perApp ? 98 : 106;
+    self.table.tableColumns[4].width = perApp ? 68 : 106;
     self.rows = data;
-    for (int i = 0; i < 5; i++)
+    for (NSUInteger i = 0; i < self.headers.count; i++)
         self.table.tableColumns[i].title = self.headers[i];
     [self.table reloadData];
 }
