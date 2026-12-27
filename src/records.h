@@ -136,6 +136,7 @@ void recordApps(NSString *text, double dt) {
     BOOL save = ![prefs() boolForKey:@"private"];
     if (save)
         query(@"BEGIN", @[]);
+    NSDictionary *limits = [prefs() dictionaryForKey:@"appLimits"];
     BOOL header = YES;
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
         if (header) {
@@ -156,7 +157,8 @@ void recordApps(NSString *text, double dt) {
         if (samples.count > 60)
             [samples removeObjectAtIndex:0];
         double rate = (d + u) / dt / 1e6;
-        if (![prefs() boolForKey:@"alert"] || rate < threshold()) {
+        double limit = limits[name] ? [limits[name] doubleValue] : [prefs() boolForKey:@"alert"] ? threshold() : 0;
+        if (limit <= 0 || rate < limit || quietNow()) {
             [streak removeObjectForKey:name];
             continue;
         }

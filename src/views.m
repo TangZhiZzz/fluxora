@@ -100,7 +100,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 @property FluxoraPlot *detail;
 @property NSString *chosen;
 @property NSTextField *subtotal;
-@property NSDictionary *icons;
+@property NSDictionary *icons, *sources;
 @property double bandwidth;
 @property NSTextField *hint;
 @property NSSwitch *login, *stats;
@@ -109,6 +109,21 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
 @property NSArray<NSTextField *> *preview;
 @end
 static FluxoraUI *ui;
+const char *bundleID(NSString *path) {
+    return [NSBundle bundleWithPath:path].bundleIdentifier.UTF8String ?: "";
+}
+void updateSources(NSString *text) {
+    NSMutableDictionary *sources = [NSMutableDictionary dictionary];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        NSArray *parts = [line componentsSeparatedByString:@"\t"];
+        if (parts.count != 2)
+            continue;
+        if (!sources[parts[0]])
+            sources[parts[0]] = [NSMutableArray array];
+        [sources[parts[0]] addObject:parts[1]];
+    }
+    ui.sources = sources;
+}
 static NSWindow *window(NSString *title, int w, int h) {
     NSWindow *win =
         [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
@@ -180,6 +195,7 @@ static NSWindow *window(NSString *title, int w, int h) {
         }
         [prefs() setBool:!self.stats.state forKey:@"pauseApps"];
         if (!self.stats.state) {
+            self.sources = nil;
             [series removeAllObjects];
             [streak removeAllObjects];
             self.chosen = nil;
@@ -396,7 +412,7 @@ static void divider(NSView *v, int y) {
     self.subtotal.stringValue = self.search.stringValue.length || self.hide.state
         ? [NSString stringWithFormat:@"筛选结果小计 · %lu 项    ↓ %@    ↑ %@    总计 %@",
            (unsigned long)self.rows.count, amount(down), amount(up), amount(down + up)]
-        : @"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。";
+        : @"约每 3 秒更新。双击应用查看归并进程或设置带宽提醒。短时进程可能漏计。";
     [self updatePlot];
 }
 - (void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)previous {
@@ -420,6 +436,42 @@ static void divider(NSView *v, int y) {
         self.chosen = self.rows[r][0];
         [self updatePlot];
     }
+}
+- (void)appOptions:(id)sender {
+    NSInteger row = self.table.clickedRow;
+    if (row < 0 || row >= self.rows.count || ![self.lastRows containsString:@"\t"])
+        return;
+    NSString *name = self.rows[row][0];
+    NSAlert *panel = [NSAlert new];
+    panel.messageText = name;
+    panel.informativeText = @"当前归并进程（名称.PID）与独立带宽提醒。连续 3 次达到阈值后提醒。";
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 345, 165)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 46, 345, 119)];
+    scroll.hasVerticalScroller = YES;
+    NSTextView *text = [[NSTextView alloc] initWithFrame:scroll.bounds];
+    text.editable = NO;
+    text.string = [self.sources[name] componentsJoinedByString:@"\n"] ?: @"当前无活跃进程";
+    scroll.documentView = text;
+    [view addSubview:scroll];
+    NSArray *limits = @[ @0, @-1, @1, @5, @10, @20, @50, @100 ];
+    NSPopUpButton *choice = popup(view, @[ @"跟随全局提醒", @"此应用静音", @"1 MB/s", @"5 MB/s",
+        @"10 MB/s", @"20 MB/s", @"50 MB/s", @"100 MB/s" ], 0, 5, 260, nil, NULL);
+    NSUInteger index = [limits indexOfObject:[prefs() dictionaryForKey:@"appLimits"][name] ?: @0];
+    [choice selectItemAtIndex:index == NSNotFound ? 0 : index];
+    panel.accessoryView = view;
+    [panel addButtonWithTitle:@"保存"];
+    [panel addButtonWithTitle:@"取消"];
+    [panel beginSheetModalForWindow:self.apps completionHandler:^(NSModalResponse result) {
+        if (result != NSAlertFirstButtonReturn)
+            return;
+        NSMutableDictionary *rules = [[prefs() dictionaryForKey:@"appLimits"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        if (choice.indexOfSelectedItem == 0)
+            [rules removeObjectForKey:name];
+        else
+            rules[name] = limits[choice.indexOfSelectedItem];
+        [prefs() setObject:rules forKey:@"appLimits"];
+        [streak removeObjectForKey:name];
+    }];
 }
 - (void)filterApps:(id)sender {
     [self sortTraffic];
@@ -468,6 +520,10 @@ static void divider(NSView *v, int y) {
 }
 - (void)openHistory:(id)sender {
     showPanelImpl(16);
+    if (self.chosen && [records.app itemWithTitle:self.chosen]) {
+        [records.app selectItemWithTitle:self.chosen];
+        [records refresh:nil];
+    }
 }
 - (void)traffic {
     self.apps = window(@"应用流量", 882, 642);
@@ -495,6 +551,7 @@ static void divider(NSView *v, int y) {
     self.table = [[NSTableView alloc] initWithFrame:scroll.bounds];
     self.table.target = self;
     self.table.action = @selector(selectApp:);
+    self.table.doubleAction = @selector(appOptions:);
     self.table.allowsColumnReordering = NO;
     self.table.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
     self.table.intercellSpacing = NSMakeSize(6, 2);
@@ -523,7 +580,7 @@ static void divider(NSView *v, int y) {
     scroll.documentView = self.table;
     [v addSubview:scroll];
     self.subtotal = label(v, NSMakeRect(18, 13, 745, 20),
-          @"约每 3 秒更新。总计 = 累计下载 + 累计上传。底部合计覆盖所有已采样进程。", 12);
+          @"约每 3 秒更新。双击应用查看归并进程或设置带宽提醒。短时进程可能漏计。", 12);
     self.subtotal.textColor = NSColor.secondaryLabelColor;
 }
 @end

@@ -55,7 +55,11 @@ impl Apps {
     }
     pub fn sample(&mut self, bits: bool) {
         if let Some(rx) = &self.rx {
-            let Ok(map) = rx.try_recv() else { return };
+            let map = match rx.try_recv() {
+                Ok(data) => data,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Map::new(),
+            };
             self.rx = None;
             if map.is_empty() {
                 self.rows = "无法读取 nettop 数据".into();
@@ -68,7 +72,7 @@ impl Apps {
                 .last
                 .replace(now)
                 .map_or(1., |t| now.duration_since(t).as_secs_f64().max(0.001));
-            self.owners.refresh(map.keys().cloned());
+            self.owners.refresh(map.keys().cloned(), &mut self.prev);
             let current = accumulate(&self.prev, &map, &mut self.total, &self.owners);
             self.prev = map;
             self.rows = render(&self.total, &current, dt, bits);
