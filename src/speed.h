@@ -30,6 +30,7 @@
 @property NSArray<NSString *> *nodes;
 @property NSInteger cursor, successCount;
 @property NSString *node;
+@property NSTimeInterval started;
 @end
 
 @implementation FluxoraSpeed
@@ -226,6 +227,7 @@
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     self.task = task;
     NSError *error = nil;
+    self.started = NSProcessInfo.processInfo.systemUptime;
     if (![task launchAndReturnError:&error]) {
         self.task = nil;
         self.status.stringValue = error.localizedDescription;
@@ -251,7 +253,18 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (task != self.task)
                 return;
+            NSInteger successes = self.successCount;
             [self finish:task output:data];
+            if (mode == 1 && ![prefs() boolForKey:@"private"]) {
+                BOOL ok = self.successCount > successes;
+                NSString *reason = ok ? @"" : [self.status.stringValue hasPrefix:@"HTTP"]
+                    ? [self.status.stringValue componentsSeparatedByString:@"，"].firstObject
+                    : task.terminationStatus == 28 ? @"超时" : task.terminationStatus == 6 ? @"解析失败"
+                    : task.terminationStatus == 7 ? @"连接失败" : @"下载失败";
+                query(@"INSERT INTO tests VALUES(datetime('now','localtime'),?,?,?,?)",
+                      @[ self.node, @(ok ? self.down.stringValue.doubleValue : 0),
+                         @(NSProcessInfo.processInfo.systemUptime - self.started), reason ]);
+            }
             if (records.panel.visible)
                 [records refresh:nil];
             if (self.cursor < self.nodes.count)

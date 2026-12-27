@@ -147,6 +147,14 @@ int main(int argc, char **argv) {
         [records refresh:nil];
         NSCAssert(records.rows.count == 2 && [records.rows[0][1] isEqual:@"127.0.0.1"],
                   @"测速历史或隐私校验错误");
+        NSCAssert(validHost(@"::1") && !validHost(@"2001:::1") && [tools.info.stringValue containsString:@"IPv6"], @"IPv6 异常");
+        [records.kind selectItemAtIndex:6];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 1 && [records.rows[0][4] intValue] == 2, @"节点汇总异常");
+        event(@"探测", @"解析失败", -1, 100);
+        [records.kind selectItemAtIndex:5];
+        [records refresh:nil];
+        NSCAssert(records.rows.count == 1 && [records.rows[0][2] isEqual:@"—"], @"探测历史异常");
         NSCAssert(!dbError, @"SQLite 异常");
         NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流光" ] ]);
         NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");

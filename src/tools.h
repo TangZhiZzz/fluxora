@@ -1,3 +1,4 @@
+#import <arpa/inet.h>
 #import <Network/Network.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <SystemConfiguration/SystemConfiguration.h>
@@ -5,7 +6,11 @@
 static NSString *localInfo(void) {
     NSDictionary *ip = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, CFSTR("State:/Network/Global/IPv4")));
     NSDictionary *dns = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, CFSTR("State:/Network/Global/DNS")));
-    NSString *iface = ip[@"PrimaryInterface"] ?: @"—";
+    NSDictionary *ip6 = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, CFSTR("State:/Network/Global/IPv6")));
+    NSString *iface = ip[@"PrimaryInterface"] ?: ip6[@"PrimaryInterface"] ?: @"—";
+    NSString *v6 = ip6[@"PrimaryInterface"] ?: iface;
+    NSString *key6 = [NSString stringWithFormat:@"State:/Network/Interface/%@/IPv6", v6];
+    NSDictionary *addresses6 = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, (__bridge CFStringRef)key6));
     NSString *key = [NSString stringWithFormat:@"State:/Network/Interface/%@/IPv4", iface];
     NSDictionary *addresses = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, (__bridge CFStringRef)key));
     CWInterface *wifi = CWWiFiClient.sharedWiFiClient.interface;
@@ -14,10 +19,11 @@ static NSString *localInfo(void) {
                                                           (long)signal, wifi.transmitRate]
                              : @"无可用信号数据";
     return [NSString
-        stringWithFormat:@"主接口    %@     本机 IPv4    %@\n网关       %@\nDNS        %@\nWi-Fi      %@",
+        stringWithFormat:@"主接口    %@     本机 IPv4    %@\n网关       %@\nDNS        %@\nWi-Fi      %@\nIPv6 (%@)    %@",
                          iface, [addresses[@"Addresses"] componentsJoinedByString:@", "] ?: @"—",
                          ip[@"Router"] ?: @"—",
-                         [dns[@"ServerAddresses"] componentsJoinedByString:@", "] ?: @"—", radio];
+                         [dns[@"ServerAddresses"] componentsJoinedByString:@", "] ?: @"—", radio, v6,
+                         [addresses6[@"Addresses"] componentsJoinedByString:@", "] ?: @"—"];
 }
 // 参数逐个传递，外部命令在后台执行并限制运行时间。
 static void runTool(NSString *file, NSArray *args, int seconds, void (^done)(NSString *, BOOL)) {
@@ -48,7 +54,13 @@ static void runTool(NSString *file, NSArray *args, int seconds, void (^done)(NSS
         });
     });
 }
+static BOOL ipv6(NSString *name) {
+    struct in6_addr addr;
+    return name.length && inet_pton(AF_INET6, name.UTF8String, &addr) == 1;
+}
 static BOOL validHost(NSString *name) {
+    if (ipv6(name))
+        return YES;
     NSCharacterSet *bad = [[NSCharacterSet
         characterSetWithCharactersInString:
             @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"] invertedSet];
@@ -87,7 +99,7 @@ static FluxoraTools *tools;
     self.info.selectable = YES;
     self.stats = label(v, NSMakeRect(20, 357, 620, 28), @"持续监控默认关闭 · 每 5 秒采样一次", 13);
     self.host = [[NSTextField alloc] initWithFrame:NSMakeRect(22, 316, 285, 27)];
-    self.host.placeholderString = @"域名或 IPv4";
+    self.host.placeholderString = @"域名、IPv4 或 IPv6";
     self.host.stringValue = [prefs() stringForKey:@"host"] ?: @"1.1.1.1";
     [v addSubview:self.host];
     self.mode = popup(v, @[ @"Ping 测试", @"DNS 查询", @"路由追踪", @"公网 IP · ipify", @"连接诊断" ], 312,
@@ -111,10 +123,15 @@ static FluxoraTools *tools;
         self.path = nw_path_monitor_create();
         nw_path_monitor_set_queue(self.path, dispatch_get_main_queue());
         __block NSInteger last = -1;
+        __block NSDate *lost = nil;
         nw_path_monitor_set_update_handler(self.path, ^(nw_path_t path) {
             BOOL up = nw_path_get_status(path) == nw_path_status_satisfied;
             if (last != -1 && last != up) {
-                event(@"链路", up ? @"网络恢复" : @"网络断开", -1, -1);
+                if (!up)
+                    lost = NSDate.date;
+                NSString *status = up && lost ? [NSString stringWithFormat:@"恢复 · 断开 %.0f 秒", -lost.timeIntervalSinceNow]
+                                               : up ? @"网络恢复" : @"网络断开";
+                event(@"链路", status, -1, -1);
                 if ([prefs() boolForKey:@"linkAlert"])
                     warnUser(up ? @"网络已恢复" : @"网络已断开");
             }
@@ -147,7 +164,7 @@ static FluxoraTools *tools;
 }
 - (void)toggle:(id)sender {
     if (!self.target && !validHost(self.host.stringValue)) {
-        self.output.string = @"请填写域名或 IPv4 地址。";
+        self.output.string = @"请填写域名、IPv4 或 IPv6 地址。";
         return;
     }
     self.target = self.target ? nil : self.host.stringValue;
@@ -165,7 +182,8 @@ static FluxoraTools *tools;
         return;
     self.pending = YES;
     NSString *host = self.target;
-    runTool(@"/sbin/ping", @[ @"-n", @"-c", @"1", @"-W", @"1500", host ], 4, ^(NSString *s, BOOL ok) {
+    NSArray *args = ipv6(host) ? @[ @"-n", @"-c", @"1", host ] : @[ @"-n", @"-c", @"1", @"-W", @"1500", host ];
+    runTool(ipv6(host) ? @"/sbin/ping6" : @"/sbin/ping", args, 4, ^(NSString *s, BOOL ok) {
         self.pending = NO;
         if (host != self.target)
             return;
@@ -185,7 +203,11 @@ static FluxoraTools *tools;
             }
             prev = v;
         }
-        latencyText = ms < 0 ? @"超时" : [NSString stringWithFormat:@"%.1f ms", ms];
+        NSString *result = ms >= 0 ? @"响应" : [s localizedCaseInsensitiveContainsString:@"unknown host"] ||
+            [s localizedCaseInsensitiveContainsString:@"cannot resolve"] ? @"解析失败" :
+            [s containsString:@"100.0% packet loss"] ? @"未响应" : @"探测失败";
+        event(@"探测", result, ms, 100. * missing / self.samples.count);
+        latencyText = ms < 0 ? result : [NSString stringWithFormat:@"%.1f ms", ms];
         self.stats.stringValue =
             [NSString stringWithFormat:@"%@   ·   %@   ·   丢包 %.1f%%   ·   抖动 %@   ·   %lu 次", host,
                                        latencyText, 100. * missing / self.samples.count,
@@ -198,7 +220,7 @@ static FluxoraTools *tools;
     NSInteger i = self.mode.indexOfSelectedItem;
     NSString *h = self.host.stringValue;
     if (i != 3 && !validHost(h)) {
-        self.output.string = @"请填写域名或 IPv4 地址，不含协议或路径。";
+        self.output.string = @"请填写域名、IPv4 或 IPv6 地址，不含协议或路径。";
         return;
     }
     self.run.enabled = NO;
@@ -207,17 +229,18 @@ static FluxoraTools *tools;
         self.run.enabled = YES;
         self.output.string = s;
     };
-    NSArray *ping = @[ @"-n", @"-c", @"4", @"-W", @"1500", h ];
-    NSArray *dns = @[ @"+time=3", @"+tries=1", @"+short", h ];
+    NSString *pingTool = ipv6(h) ? @"/sbin/ping6" : @"/sbin/ping";
+    NSArray *ping = ipv6(h) ? @[ @"-n", @"-c", @"4", h ] : @[ @"-n", @"-c", @"4", @"-W", @"1500", h ];
+    NSArray *dns = ipv6(h) ? @[ @"+time=3", @"+tries=1", @"+short", @"-x", h ] : @[ @"+time=3", @"+tries=1", @"+short", h ];
     switch (i) {
     case 0:
-        runTool(@"/sbin/ping", ping, 10, done);
+        runTool(pingTool, ping, 10, done);
         break;
     case 1:
         runTool(@"/usr/bin/dig", dns, 6, done);
         break;
     case 2:
-        runTool(@"/usr/sbin/traceroute", @[ @"-n", @"-m", @"20", @"-w", @"1", @"-q", @"1", h ], 25, done);
+        runTool(ipv6(h) ? @"/usr/sbin/traceroute6" : @"/usr/sbin/traceroute", @[ @"-n", @"-m", @"20", @"-w", @"1", @"-q", @"1", h ], 25, done);
         break;
     case 3:
         runTool(@"/usr/bin/curl", @[ @"-q", @"-fsS", @"--max-time", @"7", @"https://api.ipify.org" ], 9,
@@ -225,7 +248,7 @@ static FluxoraTools *tools;
         break;
     case 4:
         runTool(@"/usr/bin/dig", dns, 6, ^(NSString *s, BOOL ok) {
-            runTool(@"/sbin/ping", ping, 10, ^(NSString *p, BOOL success) {
+            runTool(pingTool, ping, 10, ^(NSString *p, BOOL success) {
                 done([NSString stringWithFormat:@"%@\nDNS 查询\n%@\nPing %@\n%@", self.summary.stringValue, s,
                                                 success ? @"可达" : @"未收到响应，目标可能禁用 ICMP", p],
                      success);

@@ -41,7 +41,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *text, CGFloat 
         BOOL connected = NO;
         for (NSArray *v in self.points) {
             if ([v[i] doubleValue] < 0) {
-                if (i == 0) {
+                if (i == 0 && !self.caption) {
                     [NSColor.tertiaryLabelColor setFill];
                     NSRectFill(NSMakeRect(18 + w * (60. - self.points.count + j) / 59., 26, 2, 7));
                 }

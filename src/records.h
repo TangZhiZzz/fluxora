@@ -85,6 +85,7 @@ static void startRecords(void) {
           @"PRIMARY KEY(day,hour,scope))", @[]);
     query(@"CREATE TEMP VIEW usage AS SELECT day,hour,scope,down,up FROM hourly UNION ALL "
           @"SELECT day,-1,'旧版汇总',down,up FROM daily WHERE name=''", @[]);
+    query(@"CREATE TABLE IF NOT EXISTS tests(at TEXT,node TEXT,speed REAL,seconds REAL,reason TEXT)", @[]);
     query(@"CREATE TABLE IF NOT EXISTS events(at TEXT, type TEXT, node TEXT, down REAL, up REAL)", @[]);
 }
 static void saveDelta(NSString *date, NSString *name, uint64_t d, uint64_t u) {
@@ -213,7 +214,7 @@ static void exportRows(NSWindow *window, NSArray *rows) {
 }
 @interface Records : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property NSWindow *panel;
-@property NSPopUpButton *range, *kind, *scope, *app;
+@property NSPopUpButton *range, *kind, *scope, *app, *order;
 @property NSArray *exportData;
 @property NSDatePicker *start, *end;
 @property NSTextField *summary;
@@ -237,7 +238,7 @@ static Records *records;
         return nil;
     self.panel = window(@"流光 · 历史记录", 806, 550);
     NSView *v = self.panel.contentView;
-    self.kind = popup(v, @[ @"网卡日用量", @"应用用量", @"测速记录", @"断网记录", @"网卡小时用量" ], 12, 503, 140, self,
+    self.kind = popup(v, @[ @"网卡日用量", @"应用用量", @"测速记录", @"断网记录", @"网卡小时用量", @"延迟与丢包", @"节点对比", @"测速明细" ], 12, 503, 140, self,
                       @selector(refresh:));
     self.range = popup(v, @[ @"今日", @"昨日", @"本周", @"本月", @"自定义", @"全部" ], 155, 503, 102, self,
                        @selector(refresh:));
@@ -248,6 +249,8 @@ static Records *records;
     self.scope = popup(v, @[ @"全部范围" ], 12, 462, 165, self, @selector(refresh:));
     self.app = popup(v, @[ @"所有应用" ], 12, 462, 165, self, @selector(refresh:));
     self.app.hidden = YES;
+    self.order = popup(v, @[ @"平均速度优先", @"耗时最短优先", @"成功率优先" ], 12, 462, 165, self, @selector(refresh:));
+    self.order.hidden = YES;
     self.summary = label(v, NSMakeRect(185, 460, 607, 30), @"", 14);
     self.plot = [[FluxoraPlot alloc] initWithFrame:NSMakeRect(0, 302, 806, 152)];
     [v addSubview:self.plot];
@@ -309,6 +312,7 @@ static Records *records;
     NSString *left = day(a), *right = day(b);
 
     NSMutableArray *data = [NSMutableArray array], *points = [NSMutableArray array];
+    self.order.hidden = k != 6;
     self.scope.hidden = k != 0 && k != 4;
     self.app.hidden = k != 1;
     self.exportData = nil;
@@ -383,11 +387,48 @@ static Records *records;
             self.summary.stringValue = [self.summary.stringValue stringByAppendingFormat:@"    %@同日期 %@",
                 r == 3 ? @"上月" : @"上周", last.length ? amount(last.doubleValue) : @"无记录"];
         }
+    } else if (k == 5) {
+        self.headers = @[ @"时间", @"探测状态", @"延迟 ms", @"丢包率 %", @"方式" ];
+        NSArray *rows = query(@"SELECT at,node,down,up FROM events WHERE type='探测' AND "
+                              @"substr(at,1,10) BETWEEN ? AND ? ORDER BY rowid DESC", @[ left, right ]);
+        for (NSArray *row in rows) {
+            double ms = [row[2] doubleValue], loss = [row[3] doubleValue];
+            [data addObject:@[ row[0], row[1], ms < 0 ? @"—" : [NSString stringWithFormat:@"%.1f", ms],
+                               [NSString stringWithFormat:@"%.1f", loss], @"Ping" ]];
+            if (points.count < 60)
+                [points insertObject:@[ @(ms), @(loss) ] atIndex:0];
+        }
+        self.summary.stringValue = @"持续 Ping · 丢包率按最近最多 60 次探测计算，包含解析失败";
+        self.plot.summary = @"延迟 ms\n丢包率 %";
+        self.plot.caption = @"最近 60 次探测 · 两条曲线共用数值刻度，未响应时延迟留空";
+    } else if (k == 6 || k == 7) {
+        BOOL grouped = k == 6;
+        self.headers = grouped ? @[ @"节点", @"平均下载 Mbps", @"平均耗时 秒", @"成功率", @"次数" ]
+                               : @[ @"时间", @"节点", @"下载 Mbps", @"耗时 秒", @"结果" ];
+        NSString *sort = @[ @"2 DESC", @"3 ASC", @"4 DESC" ][self.order.indexOfSelectedItem];
+        NSString *sql = grouped ? [NSString stringWithFormat:
+            @"SELECT node,avg(CASE WHEN reason='' THEN speed END),avg(CASE WHEN reason='' THEN seconds END),"
+             "100.0*avg(reason=''),count(*) FROM tests WHERE substr(at,1,10) BETWEEN ? AND ? "
+             "GROUP BY node ORDER BY %@ NULLS LAST,node", sort]
+            : @"SELECT at,node,speed,seconds,reason FROM tests WHERE substr(at,1,10) BETWEEN ? AND ? ORDER BY rowid DESC";
+        for (NSArray *row in query(sql, @[ left, right ])) {
+            NSString *(^fmt)(NSString *) = ^NSString *(NSString *v) {
+                return v.length ? [NSString stringWithFormat:@"%.2f", v.doubleValue] : @"—";
+            };
+            if (grouped)
+                [data addObject:@[ row[0], fmt(row[1]), fmt(row[2]), [fmt(row[3]) stringByAppendingString:@"%"], row[4] ]];
+            else
+                [data addObject:@[ row[0], row[1], [row[4] length] ? @"—" : fmt(row[2]), fmt(row[3]),
+                                   [row[4] length] ? row[4] : @"成功" ]];
+        }
+        self.summary.stringValue = grouped ? @"按主机汇总 · 速度和耗时只计算成功的文件测速" : @"文件测速 · 仅记录主机名和结果";
+        self.plot.summary = @"";
+        self.plot.caption = @"取消的任务不计入成功率";
     } else {
         self.headers = k == 3 ? @[ @"时间", @"网络状态", @"", @"", @"类型" ]
                               : @[ @"时间", @"节点", @"下载 Mbps", @"上传 Mbps", @"方式" ];
         NSArray *rows = query(@"SELECT at,node,printf('%.2f',down),printf('%.2f',up),type FROM events WHERE "
-                              @"substr(at,1,10) BETWEEN ? AND ? AND (type='链路')=? ORDER BY rowid DESC",
+                              @"type<>'探测' AND substr(at,1,10) BETWEEN ? AND ? AND (type='链路')=? ORDER BY rowid DESC",
                               @[ left, right, @(k == 3) ]);
         for (NSArray *row in rows) {
             [data addObject:@[
