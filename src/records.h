@@ -113,8 +113,9 @@ static void saveNetwork(NSDate *date, NSString *scope, uint64_t d, uint64_t u) {
 void recordNetwork(uint64_t d, uint64_t u, NSString *scope) {
     saveNetwork(NSDate.date, scope, d, u);
 }
+static BOOL quietNow(void);
 static void warnUser(NSString *text) {
-    if (checking)
+    if (checking || quietNow())
         return;
     notice.stringValue = text;
     NSWindow *w = notice.window;

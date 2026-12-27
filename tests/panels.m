@@ -158,6 +158,20 @@ int main(int argc, char **argv) {
         NSCAssert(!dbError, @"SQLite 异常");
         NSString *csv = makeCSV(@[ @[ @"=cmd", @"a,b", @"a\"b", @"流光" ] ]);
         NSCAssert([csv containsString:@"'=cmd"] && [csv containsString:@"a\"\"b"], @"CSV 转义错误");
+        NSData *snapshot = historyBackup();
+        NSCAssert(snapshot.length && !restoreHistory([NSData data]), @"非法备份未拒绝");
+        NSCAssert(pruneHistory(1, YES) == 1 && pruneHistory(1, NO) == 1, @"清理预览与删除不一致");
+        NSCAssert(restoreHistory(snapshot), @"备份恢复失败");
+        NSCAssert(pruneHistory(1, YES) == 1, @"未恢复昨日记录");
+        NSMutableDictionary *bad = [NSPropertyListSerialization propertyListWithData:snapshot
+            options:NSPropertyListMutableContainers format:nil error:nil];
+        [bad[@"hourly"] addObject:[bad[@"hourly"] firstObject]];
+        NSData *duplicate = [NSPropertyListSerialization dataWithPropertyList:bad
+            format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        NSCAssert(!restoreHistory(duplicate) && !dbError && pruneHistory(1, YES) == 1, @"恢复失败未回滚");
+        NSCalendar *cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+        NSDate *march = [cal dateWithEra:1 year:2024 month:3 day:1 hour:12 minute:0 second:0 nanosecond:0];
+        NSCAssert([cycleStart(march, 28) isEqual:@"2024-02-28"], @"闰年账期错误");
         NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         sqlite3 *copy = NULL;
         NSCAssert(sqlite3_open(path.fileSystemRepresentation, &copy) == SQLITE_OK, @"临时数据库不可用");

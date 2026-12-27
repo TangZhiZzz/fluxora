@@ -1,3 +1,4 @@
+#import "storage.h"
 static NSString *version(void) { return @FLUXORA_VERSION; }
 static NSArray *fontNames(void) { return @[ @"系统", @"Menlo", @"Helvetica Neue", @"Courier" ]; }
 static NSFont *rateFont(CGFloat size) {
@@ -74,7 +75,7 @@ static BOOL newer(NSString *tag) {
 @interface Sidebar : NSObject
 @property NSArray<NSView *> *pages;
 @property NSArray<NSButton *> *buttons;
-@property NSTextField *update, *storage, *sample;
+@property NSTextField *update, *storage, *sample, *quotaLabel;
 @property NSButton *check;
 @end
 static Sidebar *sidebar;
@@ -87,6 +88,7 @@ static void showPanelImpl(int tag);
         self.buttons[i].needsDisplay = YES;
     }
     self.storage.stringValue = dbError ?: dbPath;
+    self.quotaLabel.stringValue = quotaStatus(NO);
     [ui syncDisplay];
 }
 - (void)open:(NSButton *)b {
@@ -101,6 +103,7 @@ static void showPanelImpl(int tag);
     if ([sender.identifier isEqual:@"autoCheck"] && [prefs() boolForKey:@"autoCheck"])
         [self checkNow:nil];
     [ui syncDisplay];
+    self.quotaLabel.stringValue = quotaStatus(NO);
     self.sample.font = rateFont(17);
     self.sample.stringValue =
         [NSString stringWithFormat:@"%@     %@", styled(@"↓ 2.5 MB/s", 0), styled(@"↑ 420 KB/s", 1)];
@@ -183,9 +186,77 @@ static void showPanelImpl(int tag);
                   self.storage.stringValue = dbError ?: @"本地历史已删除";
               }];
 }
+- (void)backup:(id)sender {
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.nameFieldStringValue = [NSString stringWithFormat:@"Fluxora-%@.fluxora", day(NSDate.date)];
+    panel.message = @"包含应用名称、网络记录与测速主机名。文件未加密，请妥善保管。";
+    [panel beginSheetModalForWindow:ui.settings completionHandler:^(NSModalResponse result) {
+        if (result != NSModalResponseOK)
+            return;
+        if ([panel.URL.path isEqual:dbPath] || ![panel.URL.pathExtension isEqual:@"fluxora"]) {
+            self.storage.stringValue = @"请保存为独立的 .fluxora 文件";
+            return;
+        }
+        self.storage.stringValue = [historyBackup() writeToURL:panel.URL atomically:YES] ? @"备份完成" : @"备份失败";
+    }];
+}
+- (void)restore:(id)sender {
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.allowsMultipleSelection = NO;
+    [panel beginSheetModalForWindow:ui.settings completionHandler:^(NSModalResponse result) {
+        if (result != NSModalResponseOK)
+            return;
+        NSData *data = [NSData dataWithContentsOfURL:panel.URL];
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"用备份替换全部本地历史？";
+        alert.informativeText = @"当前历史会被覆盖。设置与本次流量不变，自动清理策略仍会生效。";
+        [alert addButtonWithTitle:@"取消"];
+        [alert addButtonWithTitle:@"替换历史"];
+        [alert beginSheetModalForWindow:ui.settings completionHandler:^(NSModalResponse reply) {
+            if (reply != NSAlertSecondButtonReturn)
+                return;
+            self.storage.stringValue = restoreHistory(data) ? @"已恢复历史" : @"恢复失败，请检查备份格式和数据库状态";
+            [records refresh:nil];
+        }];
+    }];
+}
+- (void)retention:(NSPopUpButton *)menu {
+    NSInteger days = menu.selectedItem.tag;
+    if (!days) {
+        [prefs() removeObjectForKey:@"retention"];
+        return;
+    }
+    [menu selectItemWithTag:[prefs() integerForKey:@"retention"]];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"仅保留最近 %ld 天？", (long)days];
+    alert.informativeText = [NSString stringWithFormat:@"将删除 %@ 之前的 %ld 条记录，以后按天清理。建议先备份。",
+        cutoff(days), (long)pruneHistory(days, YES)];
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:@"启用并清理"];
+    [alert beginSheetModalForWindow:ui.settings completionHandler:^(NSModalResponse result) {
+        if (result == NSAlertSecondButtonReturn) {
+            pruneHistory(days, NO);
+            if (!dbError) {
+                [prefs() setInteger:days forKey:@"retention"];
+                [menu selectItemWithTag:days];
+            }
+            [records refresh:nil];
+            self.storage.stringValue = dbError ?: @"历史保留策略已更新";
+        }
+    }];
+}
+- (void)maintenance {
+    static NSString *lastDay;
+    NSString *today = day(NSDate.date);
+    if (!checking && ![lastDay isEqual:today]) {
+        pruneHistory([prefs() integerForKey:@"retention"], NO);
+        lastDay = today;
+    }
+    self.quotaLabel.stringValue = quotaStatus(![prefs() boolForKey:@"private"]);
+}
 - (void)install {
-    NSArray *titles = @[ @"通用", @"外观", @"监控与提醒", @"数据管理", @"关于" ];
-    NSArray *icons = @[ @"gearshape", @"paintbrush", @"bell", @"externaldrive", @"info.circle" ];
+    NSArray *titles = @[ @"通用", @"外观", @"监控与提醒", @"数据管理", @"关于", @"流量额度" ];
+    NSArray *icons = @[ @"gearshape", @"paintbrush", @"bell", @"externaldrive", @"info.circle", @"gauge.medium" ];
     NSView *general = ui.settings.contentView;
     [ui.settings setContentView:[NSView new]];
     [ui.settings setContentSize:NSMakeSize(660, 566)];
@@ -257,6 +328,7 @@ static void showPanelImpl(int tag);
     [self flag:v key:@"latency" name:@"在菜单栏显示延迟" y:206];
     [self describe:v text:@"在「网络工具」中开启持续 Ping 后，每 5 秒刷新一次延迟。" y:128];
     [self link:v title:@"打开网络工具" y:100 tag:12];
+    [self flag:v key:@"quiet" name:@"夜间静音（22:00 至次日 08:00）" y:45];
     v = pages[3];
     [self flag:v key:@"private" name:@"暂停保存历史（保留已有记录）" y:450];
     [self describe:v
@@ -268,6 +340,22 @@ static void showPanelImpl(int tag);
     self.storage.lineBreakMode = NSLineBreakByCharWrapping;
     button(v, @"在访达中显示", 20, 248, 170, self, @selector(folder:));
     button(v, @"删除本地历史…", 206, 248, 180, self, @selector(erase:));
+    button(v, @"备份历史…", 20, 199, 170, self, @selector(backup:));
+    button(v, @"恢复历史…", 206, 199, 180, self, @selector(restore:));
+    label(v, NSMakeRect(30, 141, 155, 24), @"历史保留期限", 13);
+    NSPopUpButton *keep = popup(v, @[ @"手动清理", @"30 天", @"90 天", @"365 天" ], 199, 139, 185, self, @selector(retention:));
+    for (NSInteger i = 0; i < 4; i++)
+        [keep itemAtIndex:i].tag = [@[ @0, @30, @90, @365 ][i] integerValue];
+    [keep selectItemWithTag:[prefs() integerForKey:@"retention"]];
+    v = pages[5];
+    [self option:v key:@"quota" name:@"月度额度" y:444 list:@[ @"关闭", @"10 GB", @"30 GB", @"50 GB", @"100 GB", @"200 GB", @"500 GB", @"1 TB" ]];
+    NSMutableArray *days = [NSMutableArray array];
+    for (int i = 1; i <= 28; i++)
+        [days addObject:[NSString stringWithFormat:@"每月 %d 日", i]];
+    [self option:v key:@"cycle" name:@"账期开始日" y:390 list:days];
+    [self option:v key:@"quotaPercent" name:@"提醒阈值" y:336 list:@[ @"80%", @"90%", @"100%" ]];
+    self.quotaLabel = label(v, NSMakeRect(36, 256, 444, 38), @"", 16);
+    [self describe:v text:@"按本机已保存的全部网卡历史估算，每分钟检查一次。停用历史或删除记录会影响估算，实际用量以运营商为准。" y:160];
     v = pages[4];
     label(v, NSMakeRect(25, 425, 420, 37), [@"Fluxora  " stringByAppendingString:version()], 24);
     [self flag:v key:@"autoCheck" name:@"每天自动检查 GitHub Release" y:364];

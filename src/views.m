@@ -582,6 +582,8 @@ void refreshUI(NSStatusItem *item, NSString *title, const double *data, int coun
     BOOL single = [prefs() boolForKey:@"single"];
     NSArray *parts = [title componentsSeparatedByString:@"\n"];
     static unsigned ticks;
+    if (ticks % 60 == 0)
+        [sidebar maintenance];
     if (ticks % 5 == 0) {
         [tools probe];
         if (pageVisible(4))
